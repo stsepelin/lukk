@@ -22,6 +22,10 @@ class LocklessStore implements Store
         return $this->inner->get($key);
     }
 
+    /**
+     * @param  list<string>  $keys
+     * @return array<string, mixed>
+     */
     public function many(array $keys): array
     {
         return $this->inner->many($keys);
@@ -32,6 +36,7 @@ class LocklessStore implements Store
         return $this->inner->put($key, $value, $seconds);
     }
 
+    /** @param array<string, mixed> $values */
     public function putMany(array $values, $seconds): bool
     {
         return $this->inner->putMany($values, $seconds);

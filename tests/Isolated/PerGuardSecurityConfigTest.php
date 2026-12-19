@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Illuminate\Testing\TestResponse;
 use Lukk\Tests\Fixtures\Admin;
 use Lukk\Tests\MultiGuardTestCase;
+use Orchestra\Testbench\TestCase;
+use Symfony\Component\HttpFoundation\Response;
 
 // A guard that hardens itself — the lockout on, tighter caps — as the multiple-guards docs recommend for
 // an admin guard. These were read from the GLOBAL block, so the override was silently dropped and the
@@ -12,7 +14,8 @@ use Lukk\Tests\MultiGuardTestCase;
 // per-guard `features.abilities` incident. They are read through `Lukk::guardConfig()` now.
 uses(MultiGuardTestCase::class)->group('multi-guard');
 
-function adminFail(object $test, string $email = 'boss@corp.com'): TestResponse
+/** @return TestResponse<Response> */
+function adminFail(TestCase $test, string $email = 'boss@corp.com'): TestResponse
 {
     app('auth')->forgetGuards();
 

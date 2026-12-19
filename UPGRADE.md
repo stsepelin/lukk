@@ -22,6 +22,47 @@ but the default is safe.
 
 ## Upgrading to the next release from 0.7.x
 
+### Migrating from bcrypt to Argon2id
+
+**Optional.** Existing hashing settings stay in effect. To move a stock Eloquent deployment to Argon2id, first inventory stored formats and the other consumers of your users table. Check PHP for Argon2id support. Test Laravel Auth, password brokers, workers, and rollback with both hash formats before production rollout. Other entry points that call Laravel's strict `Hash::check` directly will reject legacy bcrypt hashes once the driver changes.
+
+1. Deploy Lukk's migration support to all instances. Configure [Argon2id](README.md#password-hashing) with `HASH_VERIFY=true`, enable `LUKK_MIGRATE_BCRYPT=true` on migrating guards and keep `hashing.rehash_on_login` enabled. Rebuild cached config and restart workers. Published configurations can set `migrate_bcrypt` on each guard. A guard inherits the global value unless it overrides it.
+2. The stock Eloquent provider can now verify bcrypt passwords at login, confirmation and password change. A successful login upgrades the stored password using the existing conditional write. A successful confirmation alone leaves the hash unchanged. Custom providers and hashers retain their own verification rules. Existing recovery codes remain single-use. Replacement codes use Argon2id.
+3. Limit migration to `$2y$`, `$2a$` and `$2b$` bcrypt hashes with costs 4–16. Require a verified reset for unsupported credentials and passwords that matched only the first 72 bytes. Size the login timebox for a legacy check followed by a current-cost derivation. Benchmark recovery too, since an invalid code checks every remaining hash.
+4. Retire the migration flag after all remaining legacy passwords have been upgraded or reset and all legacy recovery codes have been spent or securely replaced. A switch back to strict bcrypt alone would lock out accounts already upgraded.
+
+### Signing key generation
+
+**Opt-in ML-DSA.** On PHP 8.5+ with OpenSSL 3.5+ and an enabled provider, `lukk:keygen --algorithm=ML-DSA-44` generates an interoperable seed-only PKCS #8 key. ML-DSA-65 and ML-DSA-87 are also supported. Check the [rollout guide](https://stsepelin.github.io/lukk-docs/security#ml-dsa) before switching. Update the Nuxt BFF and any independent verifiers first.
+
+**Low impact.** **New signing keys.** `lukk:keygen` now generates RSA-3072 for RS256 and accepts `--algorithm=ES384` for P-384. Existing keys keep working. If rotating from RSA-2048, allow 170 more characters per compact JWT signature and check the final sealed cookie and request headers against your size limits.
+
+### Account deletion events and transactions
+
+**Medium impact for transaction owners.** `AccountDeleted` now waits for the enclosing
+Laravel transaction to commit. Rollback discards the event. Move any code that needs
+the intact model inside the transaction to a synchronous `AccountDeleting` listener.
+Reconcile writes across independent connections separately.
+
+### Security cache and TOTP settings
+
+**High impact for affected stores.** Point `LUKK_DENYLIST_STORE` at one persistent cache shared
+by all workers. The default store also needs these guarantees if you leave the setting unset.
+In production, Laravel's `FailoverStore`, `MemoizedStore` and `SessionStore` cannot serve as the
+revocation store. Single-use TOTP, WebAuthn and challenge claims also reject `ApcStore` and
+`StorageStore` because those drivers can read and write in separate operations. Laravel's
+`FileStore` has a distinct implementation with atomic add, but every worker must still see the
+same files. Custom drivers must guarantee atomic add and consistent reads across all workers.
+The default denylist now throws when a store reports a failed revocation write.
+
+If you switch stores, preserve live revocations through the longest outstanding token lifetime
+including leeway. Coordinate the switch across all workers and drain outstanding challenges.
+A fresh empty store loses the previous store's revocations and replay markers.
+
+**Medium impact for wider TOTP windows.** `LUKK_2FA_WINDOW` now accepts at most one 30-second
+step on each side of the current code. Keep device and server clocks synchronized. Set the
+window to zero to require the current step. The default of one stays unchanged.
+
 ### Sign-in refuses a respelled identifier
 
 **Low impact.** A row the database returns under a spelling that does not fold to its stored identifier is
@@ -40,6 +81,13 @@ exactly those keys. If an extra guard relied on the default guard's public keys 
 remove the guard's `public` entry to inherit the whole default set.
 
 ### Passwords are normalized before hashing
+
+Review your application's `Password::defaults()` rule. For password-only sign-in,
+[NIST SP 800-63B-4 §3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
+requires at least 15 characters. Eight is the minimum when the password is always used with
+another factor. Check proposed passwords against a blocklist of common, expected and compromised
+values. Laravel's default eight-character rule alone does not provide these protections.
+NIST recommends NFC. Lukk keeps NFKC for compatibility across the PHP and Go backends.
 
 **Low impact.** New passwords are hashed in Unicode NFKC, and a presented password is checked as typed and
 then normalized. No stored hash stops verifying and nothing needs migrating. Two things to know: a

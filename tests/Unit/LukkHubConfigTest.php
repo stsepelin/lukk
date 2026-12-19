@@ -5,9 +5,15 @@ declare(strict_types=1);
 use Illuminate\Http\Request;
 use Lukk\Lukk;
 use Lukk\Support\VerifiedToken;
+use Lukk\Tests\Fixtures\Admin;
 use Lukk\Tests\Fixtures\User;
 
-/** Two lukk-jwt guards beside the default, on the given path/domain/audience shapes. */
+/**
+ * Two lukk-jwt guards beside the default, on the given path/domain/audience shapes.
+ *
+ * @param  array<string, mixed>  $admin
+ * @param  array<string, mixed>  $ops
+ */
 function twoGuards(array $admin, array $ops): void
 {
     config([
@@ -103,7 +109,7 @@ it('acts as the user on the named guard, with a pinned token naming them', funct
     $token = VerifiedToken::current(Request::create('/'), 'api');
     expect(app('auth')->getDefaultDriver())->toBe('api')
         ->and($token?->claims)->toEqual((object) ['sub' => (string) $user->getKey(), 'scope' => 'orders.read', 'pin' => true])
-        ->and($token?->claims->sub)->toBeString();
+        ->and(data_get($token?->claims, 'sub'))->toBeString();
 });
 
 it('names the default guard api when lukk.guard is unset, null, empty or not a value', function (mixed $guard) {
@@ -167,7 +173,7 @@ it('refuses a default guard whose token users come from another provider than it
     // minted a token that resolved to the `admins` row with the same id — an account takeover by
     // configuration, with no error anywhere.
     config([
-        'auth.providers.admins' => ['driver' => 'eloquent', 'model' => Lukk\Tests\Fixtures\Admin::class],
+        'auth.providers.admins' => ['driver' => 'eloquent', 'model' => Admin::class],
         'auth.guards.api' => ['driver' => 'lukk-jwt', 'provider' => 'admins'],
         'lukk.user_provider' => 'users',
     ]);
@@ -203,8 +209,8 @@ it('boots a default guard whose differently named provider reads the same users'
     expectNoThrow(fn () => Lukk::assertGuardsIsolated());
 })->with([
     'eloquent, one model' => [
-        ['driver' => 'eloquent', 'model' => Lukk\Tests\Fixtures\User::class],
-        ['driver' => 'eloquent', 'model' => Lukk\Tests\Fixtures\User::class],
+        ['driver' => 'eloquent', 'model' => User::class],
+        ['driver' => 'eloquent', 'model' => User::class],
     ],
     'database, one table (no connection named)' => [
         ['driver' => 'database', 'table' => 'users'],
@@ -232,8 +238,8 @@ it('refuses a default guard whose differently named provider reads other users',
         ->toThrow(RuntimeException::class, 'resolves its users from the [api_users] provider (auth.guards.api.provider), but signs them in against [users]');
 })->with([
     'eloquent, another model' => [
-        ['driver' => 'eloquent', 'model' => Lukk\Tests\Fixtures\Admin::class],
-        ['driver' => 'eloquent', 'model' => Lukk\Tests\Fixtures\User::class],
+        ['driver' => 'eloquent', 'model' => Admin::class],
+        ['driver' => 'eloquent', 'model' => User::class],
     ],
     'database, another table' => [
         ['driver' => 'database', 'table' => 'admins'],
@@ -260,8 +266,8 @@ it('refuses a default guard whose differently named provider reads other users',
         ['driver' => 'database'],
     ],
     'driver missing on both' => [
-        ['model' => Lukk\Tests\Fixtures\User::class],
-        ['model' => Lukk\Tests\Fixtures\User::class],
+        ['model' => User::class],
+        ['model' => User::class],
     ],
 ]);
 

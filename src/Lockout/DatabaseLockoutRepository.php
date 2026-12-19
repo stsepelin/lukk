@@ -9,7 +9,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Lukk\Contracts\ReservesLockoutAttempts;
+use Lukk\Contracts\ReservesLockoutBatch;
 use Lukk\Events\AccountLocked;
 use Lukk\Events\AccountReleased;
 use Lukk\Models\Lockout;
@@ -24,7 +24,7 @@ use Lukk\Models\Lockout;
  * success is no longer "consecutive" in the strict NIST SP 800-63B-4 §3.2.2 sense, so the two knobs
  * pull against each other and the docs say so.
  */
-class DatabaseLockoutRepository implements ReservesLockoutAttempts
+class DatabaseLockoutRepository implements ReservesLockoutBatch
 {
     public function __construct(
         private readonly int $maxAttempts,
@@ -52,15 +52,20 @@ class DatabaseLockoutRepository implements ReservesLockoutAttempts
 
     public function recordFailure(string $purpose, string $subject, ?string $guard): int
     {
-        return $this->count($purpose, $subject, $guard, $this->maxAttempts);
+        return $this->count($purpose, [$subject], $guard, $this->maxAttempts)[0];
     }
 
     public function reserve(string $purpose, string $subject, ?string $guard): int
     {
+        return $this->reserveMany($purpose, [$subject], $guard)[0];
+    }
+
+    public function reserveMany(string $purpose, array $subjects, ?string $guard): array
+    {
         // Locks only PAST the cap: the attempt that reaches it is still being verified, and locks
         // through `lockIfSpent()` if it fails. Past the cap and not locked, that verdict never came
         // back (see the contract) — lock rather than strand a lock `release_after` cannot time.
-        return $this->count($purpose, $subject, $guard, $this->maxAttempts + 1);
+        return $this->count($purpose, $subjects, $guard, $this->maxAttempts + 1);
     }
 
     public function lockIfSpent(string $purpose, string $subject, ?string $guard): void
@@ -80,45 +85,55 @@ class DatabaseLockoutRepository implements ReservesLockoutAttempts
         }
     }
 
-    /** Count one attempt, locking (and announcing it) once the run reaches `$lockAt`. */
-    private function count(string $purpose, string $subject, ?string $guard, int $lockAt): int
+    /**
+     * @param  list<string>  $subjects
+     * @return list<int>
+     */
+    private function count(string $purpose, array $subjects, ?string $guard, int $lockAt): array
     {
-        if (! $this->usable($subject)) {
-            return 0;
+        // Prepare missing rows outside the transaction to avoid InnoDB lock upgrades.
+        $active = array_filter($subjects, fn (string $subject) => $this->usable($subject));
+        foreach ($active as $subject) {
+            $this->ensureRow($purpose, $subject, $guard);
         }
 
-        $this->ensureRow($purpose, $subject, $guard);
+        // Separate transactions can award the first identifier slots to one set of
+        // requests and the first account slots to another. Only their intersection
+        // would reach the verifier. Hold both locks until all counts are saved.
+        [$counts, $locked] = DB::transaction(function () use ($purpose, $subjects, $active, $guard, $lockAt) {
+            $counts = [];
+            $locked = [];
+            foreach ($subjects as $index => $subject) {
+                if (! isset($active[$index])) {
+                    $counts[] = 0;
 
-        [$attempts, $justLocked] = DB::transaction(function () use ($purpose, $subject, $guard, $lockAt) {
-            $row = $this->locate($purpose, $subject, $guard);
+                    continue;
+                }
 
-            // An auto-release lapsed: start a fresh run rather than leaving the account one
-            // attempt away from locking again.
-            if ($this->expired($row)) {
-                $row->attempts = 0;
-                $row->locked_at = null;
+                $row = $this->locate($purpose, $subject, $guard);
+                if ($this->expired($row)) {
+                    $row->attempts = 0;
+                    $row->locked_at = null;
+                }
+
+                $row->attempts++;
+                if ($row->attempts >= $lockAt && $row->locked_at === null) {
+                    $row->locked_at = Carbon::now();
+                    $locked[] = $subject;
+                }
+
+                $row->save();
+                $counts[] = $row->attempts;
             }
 
-            $row->attempts++;
-            $locking = $row->attempts >= $lockAt && $row->locked_at === null;
-
-            if ($locking) {
-                $row->locked_at = Carbon::now();
-            }
-
-            $row->save();
-
-            return [$row->attempts, $locking];
+            return [$counts, $locked];
         });
 
-        if ($justLocked) {
-            // Fired once, on the transition — a locked-out user gets no other signal, so this is
-            // where an app tells the account's owner. NOTE for listeners: only an `id:` (login) or bare
-            // user-id (two-factor, confirm) subject names an account; an `idn:` digest names no one.
+        foreach ($locked as $subject) {
             event(new AccountLocked($purpose, $subject, $guard));
         }
 
-        return $attempts;
+        return $counts;
     }
 
     public function release(string $purpose, string $subject, ?string $guard): int

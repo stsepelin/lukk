@@ -26,6 +26,10 @@ class UnreadableKeyFile
     }
 }
 
+/**
+ * @param  array<array-key, mixed>  $public
+ * @return array<string, mixed>
+ */
 function asymConfig(string $alg, array $public, mixed $private, string $activeKid, ?string $passphrase = null): array
 {
     return [
@@ -39,6 +43,7 @@ function asymConfig(string $alg, array $public, mixed $private, string $activeKi
     ];
 }
 
+/** @param array<string, mixed> $config */
 function asymVerifier(array $config): FirebaseTokenVerifier
 {
     return new FirebaseTokenVerifier($config, app(Denylist::class));
@@ -49,7 +54,7 @@ it('issues and verifies an RS256 access token', function () {
     $config = asymConfig('RS256', ['k1' => $kp['public']], $kp['private'], 'k1');
 
     $token = (new FirebaseTokenIssuer($config))->accessToken(ctx(42, 'fam-1'))['token'];
-    $claims = asymVerifier($config)->verify($token);
+    $claims = notNull(asymVerifier($config)->verify($token));
 
     expect($claims)->not->toBeNull()
         ->and($claims->sub)->toBe('42')
@@ -365,11 +370,14 @@ it('reads and decrypts the signing key once, not on every mint', function () {
     // disk read and an asymmetric key decrypt while holding `SELECT … FOR UPDATE`, which is exactly
     // what moving the consumer callbacks out of that transaction was meant to prevent.
     $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+    assert($key !== false);
     openssl_pkey_export($key, $pem, 'sekrit');
+    $details = openssl_pkey_get_details($key);
+    assert($details !== false);
     $path = tempnam(sys_get_temp_dir(), 'lukk-key').'.pem';
     file_put_contents($path, $pem);
 
-    $config = asymConfig('ES256', ['k1' => openssl_pkey_get_details($key)['key']], '@'.$path, 'k1', 'sekrit');
+    $config = asymConfig('ES256', ['k1' => $details['key']], '@'.$path, 'k1', 'sekrit');
 
     $issuer = new FirebaseTokenIssuer($config);
     expect($issuer->accessToken(ctx(1, 'fam'))['token'])->toBeString();

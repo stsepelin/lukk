@@ -458,7 +458,7 @@ it('pins WHY that refusal is necessary: a scoped binding outlives request teardo
     app()->forgetScopedInstances();   // what Octane runs between requests
 
     expect(app()->bound(VerifiedToken::class))->toBeTrue()
-        ->and(app(VerifiedToken::class)[config('lukk.guard')]->abilities->all())->toBe(['ci.deploy']);
+        ->and(notNull(VerifiedToken::current(request(), config('lukk.guard')))->abilities->all())->toBe(['ci.deploy']);
 });
 
 it('keeps a grant pinned to NOTHING pinned, instead of widening it on refresh', function () {

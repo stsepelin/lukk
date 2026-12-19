@@ -9,6 +9,7 @@ use Illuminate\Support\Str;
 use Lukk\Actions\StartSession;
 use Lukk\Contracts\Denylist;
 use Lukk\Lukk;
+use Lukk\Support\CacheStoreGuard;
 use Lukk\Tokens\Jwt\KeyRing;
 use Throwable;
 
@@ -89,7 +90,7 @@ class ChallengeToken
 
         $signing = $this->keys->signingKey();
 
-        return JWT::encode($payload, $signing['key'], (string) ($this->config['algorithm'] ?? 'HS256'), keyId: $signing['kid'], head: ['typ' => $kind.'+challenge']);
+        return $this->keys->codec()::encode($payload, $signing['key'], (string) ($this->config['algorithm'] ?? 'HS256'), keyId: $signing['kid'], head: ['typ' => $kind.'+challenge']);
     }
 
     /**
@@ -178,7 +179,9 @@ class ChallengeToken
         // An atomic claim, not the denylist read `decode()` made: two concurrent redemptions could both
         // read "unspent" there and both succeed. `add()` writes only when the key is absent, so exactly
         // one caller gets the subject back — the primitive the passkey challenge and TOTP replay marker use.
-        if (! cache()->store($this->config['denylist_store'] ?? null)->add('lukk:challenge-spent:'.$claims->jti, true, $ttl)) {
+        $store = cache()->store($this->config['denylist_store'] ?? null);
+        CacheStoreGuard::assertCanHoldRevocations($store, atomic: true);
+        if (! $store->add('lukk:challenge-spent:'.$claims->jti, true, $ttl)) {
             return null;
         }
 
@@ -196,7 +199,7 @@ class ChallengeToken
         JWT::$leeway = Lukk::leeway($this->config);
 
         try {
-            $claims = JWT::decode($token, $this->keys->verificationKeys());
+            $claims = $this->keys->codec()::decode($token, $this->keys->verificationKeys());
 
             // Type-check before anything casts them. A non-scalar `sub` or `fid` — reachable from a
             // co-issuer, a topology this class exists to support — turned `(string)` into an

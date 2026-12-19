@@ -177,6 +177,7 @@ describe('the highest level an account can reach', function () {
         $user = User::factory()->create();
         Hash::extend('opaque', fn () => new class extends BcryptHasher
         {
+            /** @return array<string, mixed> */
             public function info($hashedValue): array
             {
                 return [];

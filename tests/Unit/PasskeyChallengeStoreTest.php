@@ -46,7 +46,7 @@ it('stores and pulls a user registration challenge once (single-use)', function 
 it('stores a login challenge under an opaque ceremony id (single-use)', function () {
     $id = challengeStore()->putForCeremony('CHALLENGE');
 
-    expect($id)->toBeString()->not->toBe('');
+    expect($id)->toBeString()->not()->toBe('');
     expect(challengeStore()->pullForCeremony($id))->toBe('CHALLENGE');
     expect(challengeStore()->pullForCeremony($id))->toBeNull();
 });
@@ -75,6 +75,8 @@ it('returns null pulling an empty or unknown ceremony id', function () {
  * A cache that lets a second, "concurrent" redemption run at the worst moment: right after the first
  * one has READ the challenge and before it has done anything else. That is the interleaving a
  * get-then-forget `pull()` loses, and the one an atomic claim must win.
+ *
+ * @return Repository&object{concurrentResult: mixed}
  */
 function racingCache(Closure $concurrent): Repository
 {
@@ -89,13 +91,14 @@ function racingCache(Closure $concurrent): Repository
             parent::__construct($store);
         }
 
+        /** @param string|array<array-key, mixed> $key */
         public function get($key, $default = null): mixed
         {
             $value = parent::get($key, $default);
 
             if ($this->armed && is_string($key) && str_starts_with($key, 'lukk:pk:') && $value !== null) {
                 $this->armed = false;
-                $this->concurrentResult = ($this->concurrent)();
+                $this->concurrentResult = ($this->concurrent)(new PasskeyChallengeStore($this, 120));
             }
 
             return $value;
@@ -106,9 +109,8 @@ function racingCache(Closure $concurrent): Repository
 it('redeems a login challenge at most once when two requests race', function () {
     // `Cache::pull()` is get-then-forget: two requests presenting the same ceremony id can both read
     // the challenge before either deletes it, and both go on to verify an assertion against it.
-    $store = null;
     $ceremony = '';
-    $cache = racingCache(function () use (&$store, &$ceremony) {
+    $cache = racingCache(function (PasskeyChallengeStore $store) use (&$ceremony) {
         return $store->pullForCeremony($ceremony);
     });
     $store = new PasskeyChallengeStore($cache, 120);
@@ -122,8 +124,7 @@ it('redeems a login challenge at most once when two requests race', function () 
 });
 
 it('redeems a registration challenge at most once when two requests race', function () {
-    $store = null;
-    $cache = racingCache(function () use (&$store) {
+    $cache = racingCache(function (PasskeyChallengeStore $store) {
         return $store->pullForUser(7);
     });
     $store = new PasskeyChallengeStore($cache, 120);
@@ -155,7 +156,7 @@ it('defaults the ceremony to five minutes, the WebAuthn L3 recommendation', func
     config(['lukk' => $lukk]);
     app()->forgetInstance(WebAuthnCeremony::class);
 
-    expect(require __DIR__.'/../../config/lukk.php')->passkeys->challenge_ttl->toBe(300);
+    expect((require __DIR__.'/../../config/lukk.php')['passkeys']['challenge_ttl'])->toBe(300);
     expect(app(WebAuthnCeremony::class)->authenticationOptions('c', [])['timeout'])->toBe(300000);
 
     // And the store, which reads the same key on its own: 300 + the 30 s margin, to the second.

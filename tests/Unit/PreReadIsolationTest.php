@@ -78,7 +78,7 @@ it('resolves the pre-transaction read on the primary, never a replica', function
     expect(DB::connection('lukk_split')->transactionLevel())->toBe(0, 'the split must not be inside a transaction, or the read PDO is bypassed anyway')
         ->and(DB::connection('lukk_replica_only')->table('refresh_tokens')->count())->toBe(0, 'the replica really is behind');
 
-    $record = $repository->findByHash('the-hash');
+    $record = notNull($repository->findByHash('the-hash'));
 
     expect($record)->not->toBeNull('the pre-read must go to the primary, not the lagging replica')
         ->and($record->scope)->toBe('ci.deploy');

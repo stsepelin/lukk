@@ -16,6 +16,7 @@ use Lukk\Tests\Fixtures\AuthConnectionName;
 use Lukk\Tests\Fixtures\OtherConnectionRefreshToken;
 use Lukk\Tests\Fixtures\OtherConnectionUser;
 use Lukk\Tests\Fixtures\User;
+use Lukk\Tests\TestCase;
 
 /*
  * lukk supports a model on its own connection — refresh tokens through `useRefreshTokenModel`, users in a
@@ -66,6 +67,7 @@ it('locks a recovery code\'s row inside a transaction on the user\'s own connect
     // The existing fixture's `directory` connection, as the cross-connection erasure tests use it.
     config(['database.connections.directory' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']]);
     DB::purge('directory');
+    assert($this instanceof TestCase);
     Schema::connection('directory')->create('users', fn (Blueprint $table) => $this->defineUsersTable($table));
     $user = OtherConnectionUser::query()->create(['email' => 'dir@y.com', 'password' => 'x']);
     $user->forceFill(['two_factor_recovery_codes' => json_encode([Hash::make('CODE-1')])])->save();
@@ -76,8 +78,9 @@ it('locks a recovery code\'s row inside a transaction on the user\'s own connect
         }
     });
 
-    expect($user->useRecoveryCode('CODE-1'))->toBeTrue()
-        ->and(max($levels))->toBe(1);
+    expect($user->useRecoveryCode('CODE-1'))->toBeTrue();
+    assert($levels !== []);
+    expect(max($levels))->toBe(1);
 });
 
 it('erases the reset row of a broker that keeps its table on another connection', function () {
@@ -92,7 +95,7 @@ it('erases the reset row of a broker that keeps its table on another connection'
     app()->forgetInstance('auth.password');
     Password::clearResolvedInstances();
     $user = User::factory()->create(['email' => 'gone@y.com']);
-    Password::broker()->createToken($user);
+    Password::createToken($user);
     expect(DB::connection('lukk_other')->table('password_reset_tokens')->count())->toBe(1);
 
     app(DeleteAccount::class)($user);
@@ -109,7 +112,7 @@ it('keeps the default-connection erasure atomic when refresh tokens live on anot
     config(['lukk.features.lockout' => true]);
     $user = User::factory()->create(['email' => 'atomic@y.com']);
     DB::table('passkeys')->insert(['credential_id' => 'c1', 'user_id' => $user->id, 'guard' => Lukk::currentGuard(), 'public_key' => 'x', 'sign_count' => 0]);
-    Password::broker()->createToken($user);
+    Password::createToken($user);
     Lukk::deleteUserUsing(fn () => throw new RuntimeException('disposal failed'));
 
     expect(fn () => app(DeleteAccount::class)($user))->toThrow(RuntimeException::class, 'disposal failed');
@@ -129,7 +132,7 @@ it('rolls back the reset-row delete on the broker\'s own connection when the dis
     app()->forgetInstance('auth.password');
     Password::clearResolvedInstances();
     $user = User::factory()->create(['email' => 'broker-atomic@y.com']);
-    Password::broker()->createToken($user);
+    Password::createToken($user);
     Lukk::deleteUserUsing(fn () => throw new RuntimeException('disposal failed'));
 
     expect(fn () => app(DeleteAccount::class)($user))->toThrow(RuntimeException::class, 'disposal failed');
@@ -147,7 +150,7 @@ it('erases on a broker connection named by an enum, which Laravel accepts', func
     app()->forgetInstance('auth.password');
     Password::clearResolvedInstances();
     $user = User::factory()->create(['email' => 'enum@y.com']);
-    Password::broker()->createToken($user);
+    Password::createToken($user);
 
     app(DeleteAccount::class)($user);
 

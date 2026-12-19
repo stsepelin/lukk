@@ -24,7 +24,7 @@ class PrefixedUlidUser extends Authenticatable
         return 'usr_'.strtolower((string) Str::ulid());
     }
 
-    protected function isValidUniqueId($value): bool
+    protected function isValidUniqueId(mixed $value): bool
     {
         return is_string($value) && str_starts_with($value, 'usr_') && Str::isUlid(substr($value, 4));
     }

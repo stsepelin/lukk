@@ -38,6 +38,10 @@ jobs:
             testbench: '^10.0'
           - laravel: '^13.0'
             testbench: '^11.0'
+          - php: '8.6'
+            laravel: '^13.0'
+            testbench: '^11.0'
+            pest_flags: --fail-on-warning --fail-on-deprecation --fail-on-phpunit-deprecation
 
     name: PHP ${{ matrix.php }} · Laravel ${{ matrix.laravel }}
 
@@ -62,7 +66,7 @@ jobs:
           composer update --prefer-dist --no-interaction --no-progress
 
       - name: Run tests
-        run: vendor/bin/pest
+        run: vendor/bin/pest ${{ matrix.pest_flags }}
 
   concurrency-engines:
     runs-on: ubuntu-latest
@@ -138,7 +142,8 @@ jobs:
           fi
 
   coverage:
-    runs-on: ubuntu-latest
+    # Pin a runner with OpenSSL 3.5+ so the conditional ML-DSA tests run here.
+    runs-on: ubuntu-26.04
     name: Coverage (100%)
     steps:
       - name: Checkout
@@ -147,10 +152,13 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          php-version: '8.4'
+          php-version: '8.5'
           extensions: mbstring, sqlite3, pdo_sqlite
           coverage: pcov
           ini-values: zend.assertions=1
+
+      - name: Verify PHP can sign and verify ML-DSA-44
+        run: bash .github/scripts/check-ml-dsa.sh
 
       - name: Install dependencies
         run: composer update --prefer-dist --no-interaction --no-progress
@@ -160,7 +168,7 @@ jobs:
 
   static-analysis:
     runs-on: ubuntu-latest
-    name: PHPStan (level 8, src)
+    name: PHPStan (level 8, src and tests)
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -169,17 +177,18 @@ jobs:
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
-          extensions: mbstring, sqlite3, pdo_sqlite
+          extensions: mbstring, sqlite3, pdo_sqlite, pdo_pgsql, pgsql, pdo_mysql, mysqli, pcntl, posix
           coverage: none
           ini-values: zend.assertions=1
 
       - name: Install dependencies
         run: composer update --prefer-dist --no-interaction --no-progress
 
-      # `src/` only, and it is CLEAN at level 8 — a real ratchet, not a baseline. `tests/` is still
-      # being worked through, so gating on it would just block every PR on harness noise.
-      - name: Analyse
+      - name: Analyse package without test stubs
         run: vendor/bin/phpstan analyse -c phpstan-src.neon --no-progress --memory-limit=1G
+
+      - name: Analyse package and tests
+        run: vendor/bin/phpstan analyse -c phpstan.neon --no-progress --memory-limit=1G
 
   # A single, stable check to gate branch protection on: it passes only when lint, the
   # full PHP/Laravel matrix, and coverage all succeed. Requiring this one context (instead

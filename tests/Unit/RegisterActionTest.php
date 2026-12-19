@@ -21,7 +21,8 @@ function registerAction(string $username = 'email'): Register
 }
 
 it('names the contract a registerUsing hook broke', function () {
-    Lukk::registerUsing(fn (array $payload) => 'not-a-user');
+    // Exercise a broken host callback outside the documented return contract.
+    (new ReflectionMethod(Lukk::class, 'registerUsing'))->invoke(null, fn (array $payload) => 'not-a-user');
 
     expect(fn () => registerAction()(['email' => 'a@b.test']))
         ->toThrow(RuntimeException::class, 'Lukk::registerUsing must return an Illuminate\Contracts\Auth\Authenticatable.');
@@ -89,7 +90,11 @@ it('answers the lost race in the application\'s own wording of "taken", the valu
     }
 });
 
-/** Every "is there such a row" lukk asks while `$during` runs: the SQL's transaction level, in order. */
+/**
+ * Every "is there such a row" lukk asks while `$during` runs: the SQL's transaction level, in order.
+ *
+ * @return array{list<int>, ?Throwable}
+ */
 function registerLookupsDuring(Closure $during, ?Closure $onLookup = null): array
 {
     $levels = [];
@@ -132,6 +137,7 @@ it('asks again among what is committed, in a savepoint, when the plain read saw 
         }
     });
 
+    assert($thrown instanceof ValidationException);
     expect($thrown)->toBeInstanceOf(ValidationException::class)
         ->and($thrown->errors())->toBe(['email' => [__('validation.unique', ['attribute' => 'email'])]])
         // The second one a level deeper: a locking read that fails must not cost the caller's transaction.

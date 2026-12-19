@@ -7,6 +7,7 @@ namespace Lukk\Support;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Facades\Cache;
 use Lukk\Contracts\Denylist as DenylistContract;
+use RuntimeException;
 
 /**
  * Cache-backed denylist. Entries self-evict at access_ttl, so size is
@@ -29,12 +30,19 @@ class CacheDenylist implements DenylistContract
 
     public function revokeJti(string $jti, int $ttlSeconds): void
     {
-        $this->store->put($this->key('jti', $jti), true, $ttlSeconds);
+        $this->record($this->key('jti', $jti), $ttlSeconds);
     }
 
     public function revokeFamily(string $familyId, int $ttlSeconds): void
     {
-        $this->store->put($this->key('fid', $familyId), true, $ttlSeconds);
+        $this->record($this->key('fid', $familyId), $ttlSeconds);
+    }
+
+    private function record(string $key, int $ttlSeconds): void
+    {
+        if (! $this->store->put($key, true, $ttlSeconds)) {
+            throw new RuntimeException('Could not store a Lukk revocation.');
+        }
     }
 
     public function has(string $type, string $id): bool

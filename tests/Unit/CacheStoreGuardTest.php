@@ -6,6 +6,7 @@ use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\FileStore;
 use Illuminate\Cache\NullStore;
 use Illuminate\Cache\Repository;
+use Illuminate\Contracts\Cache\Store;
 use Illuminate\Filesystem\Filesystem;
 use Lukk\Support\CacheStoreGuard;
 
@@ -16,7 +17,7 @@ function inProduction(): void
     app()->detectEnvironment(fn () => 'production');
 }
 
-it('refuses, in production, a store that keeps nothing another process can see', function (string $class, object $store) {
+it('refuses, in production, a store that keeps nothing another process can see', function (string $class, Store $store) {
     inProduction();
 
     expect(fn () => CacheStoreGuard::assertCanHoldRevocations(new Repository($store)))->toThrow(

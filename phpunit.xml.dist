@@ -4,6 +4,8 @@
     xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
     bootstrap="vendor/autoload.php"
     colors="true"
+    controlGarbageCollector="true"
+    numberOfTestsBeforeGarbageCollection="1"
 >
     <testsuites>
         <!-- Listed in this order on purpose, and it is not cosmetic. A mutation run executes each mutant's

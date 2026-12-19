@@ -16,6 +16,8 @@ use Lukk\Models\Lockout;
 use Lukk\Support\NewPasskey;
 use Lukk\Tests\Fixtures\FakeWebAuthnCeremony;
 use Lukk\Tests\Fixtures\User;
+use Orchestra\Testbench\TestCase;
+use Symfony\Component\HttpFoundation\Response;
 
 /*
  * NIST SP 800-63B-4 §4.1.2.1: binding or removing an authenticator happens at "the maximum AAL currently
@@ -29,7 +31,8 @@ uses()->group('confirmation');
 
 beforeEach(fn () => app()->bind(WebAuthnCeremony::class, FakeWebAuthnCeremony::class));
 
-function stepUpWithPassword(object $test, string $access): TestResponse
+/** @return TestResponse<Response> */
+function stepUpWithPassword(TestCase $test, string $access): TestResponse
 {
     return $test->withToken($access)->postJson('/auth/confirm-password', ['password' => 'password']);
 }
@@ -189,7 +192,7 @@ it('does not let a claims hook forge auth_time', function () {
 
     $pair = start()(User::factory()->create()->id, ['amr' => ['pwd']]);
 
-    expect(verifier()->verify($pair->accessToken)->auth_time)->toBe(now()->getTimestamp());
+    expect(claims($pair->accessToken)->auth_time)->toBe(now()->getTimestamp());
 });
 
 it('honours the allowance up to and including the last second of its age', function (?int $maxAge, int $age) {
@@ -331,7 +334,8 @@ it('takes a multi-factor token with no usable auth_time for no recent sign-in', 
  * account with a second factor took the account over knowing only the current password.
  */
 
-function changePasswordFrom(object $test, string $access, string $current = 'password'): TestResponse
+/** @return TestResponse<Response> */
+function changePasswordFrom(TestCase $test, string $access, string $current = 'password'): TestResponse
 {
     return $test->withToken($access)->postJson('/auth/password', [
         'current_password' => $current,
@@ -343,6 +347,7 @@ function changePasswordFrom(object $test, string $access, string $current = 'pas
 it('refuses a password change from a session that is not a recent multi-factor one', function (string $session) {
     $user = withTotp(User::factory()->create());
     $access = match ($session) {
+        default => throw new InvalidArgumentException($session),
         'pwd' => start()($user->id, ['amr' => ['pwd']])->accessToken,
         'no amr' => $user->startSession()->accessToken,
         'stale mfa' => rotate()($this->travel(-(86_400 + 60))->seconds(fn () => start()($user->id, ['amr' => ['pwd', 'otp', 'mfa']]))->refreshToken)->accessToken,

@@ -19,6 +19,7 @@ use Lukk\Actions\Concerns\CountsLockoutAttempts;
 use Lukk\Actions\Concerns\ThrowsWhenLocked;
 use Lukk\Auth\LoginRateLimiter;
 use Lukk\Contracts\LockoutRepository;
+use Lukk\Contracts\ReservesLockoutBatch;
 use Lukk\Exceptions\RetryableValidationException;
 use Lukk\Lukk;
 use Lukk\Support\HashablePassword;
@@ -82,22 +83,17 @@ class AttemptLogin
             return;
         }
 
-        // Compare the POST-increment count, not `locked()`. The row locks at `>= max`, so gating on
-        // it would refuse the very attempt that reached the cap and give `max - 1` usable tries.
-        // `> max` keeps the documented meaning — `max` failures happen, then the account is locked —
-        // while the atomic increment means only `max` requests can ever win a slot, however many
-        // arrive at once.
-        // Every counter takes the attempt before any refuses it, so they stay in step.
-        $over = [];
+        // Reserve every subject before refusing any. The default store locks the
+        // identifier and account together. Older custom stores still count each.
+        $lockouts = $this->lockouts;
+        $counts = $lockouts instanceof ReservesLockoutBatch
+            ? $lockouts->reserveMany('login', $subjects, $this->lockoutGuard())
+            : array_map(fn (string $subject) => $this->reserveAttempt($lockouts, 'login', $subject), $subjects);
 
-        foreach ($subjects as $subject) {
-            if ($this->reserveAttempt($this->lockouts, 'login', $subject) > $this->lockouts->maxAttempts()) {
-                $over[] = $subject;
+        foreach ($subjects as $index => $subject) {
+            if ($counts[$index] > $lockouts->maxAttempts()) {
+                $this->throwLocked('login', $subject, $this->field());
             }
-        }
-
-        if ($over !== []) {
-            $this->throwLocked('login', $over[0], $this->field());
         }
     }
 

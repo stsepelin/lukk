@@ -14,19 +14,12 @@ use Lukk\Contracts\RefreshTokenRepository;
 use Lukk\Support\SessionAuthentication;
 
 /**
- * Gather the personal data lukk holds about a user (GDPR Art. 15 / Art. 20).
+ * Export authentication metadata for the selected account and guard.
  *
- * **This is the AUTH slice only.** lukk knows about sessions, passkeys and whether two-factor is on;
- * it knows nothing about the data a subject actually cares about. An application serving this as
- * its complete Art. 15 response would be under-disclosing — the controller's docblock and the docs
- * both say so, because a half-answer that looks whole is worse than no endpoint.
- *
- * **Credential material is deliberately excluded.** A TOTP secret, recovery codes and refresh-token
- * hashes are not "personal data the subject is entitled to receive" in any useful sense — they are
- * secrets whose only use is authenticating as them. Art. 15(4) says the right of access must not
- * adversely affect others, and handing a live second-factor secret to whoever intercepts an export
- * is exactly that. What is included is the FACT of a credential (this passkey exists, it was last
- * used then), which is the part that describes the person.
+ * The controller must assess the scope of access (GDPR Art. 15) and portability
+ * (Art. 20) separately, including other systems, recipients and retention periods.
+ * This package exports credential metadata and excludes live secrets, hashes
+ * and private key material to keep the export from authorizing sign-in.
  */
 class ExportAccount
 {

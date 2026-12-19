@@ -11,7 +11,12 @@ use Lukk\Support\UnclaimedSessions;
 
 beforeEach(fn () => $this->freezeSecond());
 
-/** Start a session with an unclaimed-marker store; returns the store and the new family id. */
+/**
+ * Start a session with an unclaimed-marker store; returns the store and the new family id.
+ *
+ * @param  array<string, mixed>  $config
+ * @return array{UnclaimedSessions, string}
+ */
 function startMarked(array $config): array
 {
     $unclaimed = new UnclaimedSessions(Cache::store('array'));

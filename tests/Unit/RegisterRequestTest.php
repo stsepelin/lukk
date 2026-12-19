@@ -11,7 +11,12 @@ use Lukk\Tests\Fixtures\User;
 
 uses()->group('registration');
 
-/** The rules that failed for `$field` when registering with `$overrides`. */
+/**
+ * The rules that failed for `$field` when registering with `$overrides`.
+ *
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
 function failedRules(string $field, array $overrides): array
 {
     return failedRulesFor((new RegisterRequest)->rules(), array_merge([
@@ -63,7 +68,7 @@ it('applies each rule to a username identifier too', function (array $overrides,
 it('keys the identifier on email when lukk.username is null', function () {
     config(['lukk.username' => null]);
 
-    expect((new RegisterRequest)->rules())->toHaveKey('email')->not->toHaveKey('');
+    expect((new RegisterRequest)->rules())->toHaveKey('email')->not()->toHaveKey('');
 });
 
 it('checks uniqueness against the configured user provider\'s table', function () {

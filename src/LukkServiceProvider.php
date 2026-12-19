@@ -230,7 +230,7 @@ class LukkServiceProvider extends ServiceProvider
             // Plus a margin: the prompt may close at exactly `challenge_ttl` (WebAuthn L3 §5.4, §5.5) and the
             // assertion still has to reach this server, so forgetting the challenge at the same instant
             // refused a user who answered at the last moment.
-            $this->cacheStore(), (int) ($this->config()['passkeys']['challenge_ttl'] ?? 300) + self::CEREMONY_TRANSIT_SECONDS,
+            $this->cacheStore(atomic: true), (int) ($this->config()['passkeys']['challenge_ttl'] ?? 300) + self::CEREMONY_TRANSIT_SECONDS,
         ));
 
         // Shares the revocation store: a marker has to be visible to every worker, exactly like the
@@ -269,15 +269,11 @@ class LukkServiceProvider extends ServiceProvider
             // Every read of this goes through `??`, which answers a missing offset on a scalar or null as unset — so the cast decides nothing; it gives the value its array type. (An object block is not supported config.)
             $twoFactor = (array) ($this->config()['two_factor'] ?? []); // @pest-mutate-ignore: RemoveArrayCast
 
-            return new Google2FaTotpProvider(new Google2FA, $this->cacheStore(), [
+            return new Google2FaTotpProvider(new Google2FA, $this->cacheStore(atomic: true), [
                 'issuer' => $twoFactor['issuer'] ?? $this->appName(),
-                // Clamped 0..10, like every other numeric knob here (`recovery_codes` is 1..100). RFC 6238
-                // §5.2 recommends "at most one time step" for network delay; each extra step widens the
-                // accepted set by two 30-second codes, so an unclamped `window: 100` made 201 of the
-                // million codes valid at once — 67x weaker per guess, from one env var typo.
-                // The cast is load-bearing: PHP 8 compares an int with a NON-numeric string as strings,
-                // so without it `min(10, 'abc')` is 10, and a typo would open the widest window.
-                'window' => max(0, min(10, (int) ($twoFactor['window'] ?? 1))),
+                // RFC 6238 §5.2 recommends at most one step for network delay.
+                // Cast before clamping so malformed strings select exact time.
+                'window' => isset($twoFactor['window']) ? max(0, min(1, (int) $twoFactor['window'])) : 1,
             ]);
         });
     }
@@ -713,11 +709,11 @@ class LukkServiceProvider extends ServiceProvider
         return $this->app->make('config')->get('app.name', 'Laravel');
     }
 
-    private function cacheStore(): CacheRepository
+    private function cacheStore(bool $atomic = false): CacheRepository
     {
         $store = $this->app->make('cache')->store($this->config()['denylist_store'] ?? null);
 
-        CacheStoreGuard::assertCanHoldRevocations($store);
+        CacheStoreGuard::assertCanHoldRevocations($store, $atomic);
 
         return $store;
     }

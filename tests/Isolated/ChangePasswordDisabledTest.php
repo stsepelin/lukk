@@ -12,7 +12,7 @@ uses(ChangePasswordDisabledTestCase::class)->group('change-password');
 it('does not register the route when the feature is off', function () {
     // Off is a real configuration — an app whose passwords live in an identity provider shouldn't
     // expose an endpoint that writes to a column it doesn't own.
-    expect(collect(app('router')->getRoutes())->contains(fn ($r) => $r->uri() === 'auth/password'))->toBeFalse();
+    expect(collect(app('router')->getRoutes()->getRoutes())->contains(fn ($r) => $r->uri() === 'auth/password'))->toBeFalse();
 
     $pair = User::factory()->create()->startSession();
 

@@ -20,12 +20,14 @@ use Lukk\Support\VerifiedToken;
 use Lukk\Tests\Fixtures\LocklessStore;
 use Lukk\Tests\Fixtures\User;
 
+/** @param array<string, mixed> $config */
 function denylistTtl(array $config): int
 {
     $subject = new class
     {
         use ComputesDenylistTtl;
 
+        /** @param array<string, mixed> $config */
         public function of(array $config): int
         {
             return $this->denylistTtl($config, 'api');
@@ -63,7 +65,7 @@ it('covers a token that outlives the configured window, rather than under-coveri
 
     $request = Request::create('/auth/sessions', 'DELETE');
     $request->headers->set('Authorization', 'Bearer '.$access);
-    $claims = verifier()->verify($access);
+    $claims = claims($access);
     VerifiedToken::put($request, new VerifiedToken(
         guard: 'api',
         userId: $user->getAuthIdentifier(),
@@ -89,7 +91,7 @@ it('adds leeway to the presented token\'s own remaining life', function () {
     $access = $user->startSession()->accessToken;
 
     $request = Request::create('/auth/sessions', 'DELETE');
-    $claims = verifier()->verify($access);
+    $claims = claims($access);
     VerifiedToken::put($request, new VerifiedToken(
         guard: 'api',
         userId: $user->getAuthIdentifier(),
@@ -114,7 +116,7 @@ it('keeps a family revoked for as long as its longest token lives, after access_
     config(['lukk.access_ttl' => 3600]);
     $user = User::factory()->create();
     $access = $user->startSession()->accessToken;
-    $fid = (string) verifier()->verify($access)->fid;
+    $fid = (string) claims($access)->fid;
 
     config(['lukk.access_ttl' => 60]);
     app(RevokeSession::class)($fid);
@@ -153,7 +155,7 @@ it('covers a presented token lukk never recorded minting, such as a co-issuer\'s
     config(['lukk.access_ttl' => 60]);
 
     $request = Request::create('/auth/sessions', 'DELETE');
-    $claims = verifier()->verify($token);
+    $claims = claims($token);
     VerifiedToken::put($request, new VerifiedToken(guard: 'api', userId: '1', userClass: User::class, familyId: 'fam', abilities: Abilities::fromArray([]), claims: $claims));
     app()->instance('request', $request);
 
@@ -180,7 +182,7 @@ it('adds the configured leeway to a presented token\'s remaining life, five seco
     config(['lukk.access_ttl' => 3600]);
     $token = issuer()->accessToken(ctx('1'))['token'];
     $request = Request::create('/auth/sessions', 'DELETE');
-    VerifiedToken::put($request, new VerifiedToken(guard: 'api', userId: '1', userClass: User::class, familyId: 'fam', abilities: Abilities::fromArray([]), claims: verifier()->verify($token)));
+    VerifiedToken::put($request, new VerifiedToken(guard: 'api', userId: '1', userClass: User::class, familyId: 'fam', abilities: Abilities::fromArray([]), claims: claims($token)));
     app()->instance('request', $request);
 
     expect(denylistTtl(['access_ttl' => 60]))->toBe(3605)
@@ -226,6 +228,7 @@ it('keeps each guard\'s record apart, and reads the one the revoke was built for
 
     app()->instance(Denylist::class, $spy = new class implements Denylist
     {
+        /** @var list<int> */
         public array $ttls = [];
 
         public function revokeJti(string $jti, int $ttlSeconds): void {}
@@ -385,7 +388,7 @@ it('clamps the leeway it adds exactly as the verifier clamps the one it allows',
 it('keeps a revoked family denylisted to the end of its access token under a negative leeway', function () {
     config(['lukk.access_ttl' => 300, 'lukk.leeway' => -120]);
     $pair = start()(1);
-    $familyId = verifier()->verify($pair->accessToken)->fid;
+    $familyId = claims($pair->accessToken)->fid;
 
     revokeSession()($familyId);
     // The token is accepted until `exp` (the verifier floors the leeway at 0); 280 s in, it has 20 left.

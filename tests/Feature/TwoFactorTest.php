@@ -6,6 +6,7 @@ use Firebase\JWT\JWT;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -54,21 +55,17 @@ function currentOtp(string $secret): string
 }
 
 it('clamps the TOTP window, so one env typo cannot widen the accepted set', function () {
-    // RFC 6238 §5.2 recommends at most one time step for network delay. Each step admits two more
-    // 30-second codes, so an unclamped `window: 100` made 201 of the million codes valid at any
-    // instant — ~67x weaker per guess. It was the only unclamped numeric knob in the package.
     config(['lukk.two_factor.window' => 100]);
-    app()->forgetInstance(TwoFactorProvider::class); // a singleton, resolved with the old window
+    app()->forgetInstance(TwoFactorProvider::class);
     $secret = app(TwoFactorProvider::class)->generateSecret();
 
-    // `getCurrentOtp()` takes no timestamp — it is `oathTotp($secret, getTimestamp())`. Address the
-    // counter directly: 11 steps back is outside the clamp (10) but well inside the configured 100.
+    // RFC 6238 §5.2. The next step stays valid even if the clock ticks during the test.
     $engine = app(Google2FA::class);
-    $far = $engine->oathTotp($secret, $engine->getTimestamp() - 11);
-    $near = $engine->oathTotp($secret, $engine->getTimestamp() - 9);
+    $step = $engine->getTimestamp();
+    $far = $engine->oathTotp($secret, $step - 2);
+    $near = $engine->oathTotp($secret, $step + 1);
 
     expect(app(TwoFactorProvider::class)->verify($secret, $far))->toBeFalse()
-        // …and the clamp is a ceiling, not a replacement: 9 steps back is still inside it.
         ->and(app(TwoFactorProvider::class)->verify($secret, $near))->toBeTrue();
 });
 
@@ -114,7 +111,7 @@ it('activates 2FA after confirming a valid code', function () {
 
     $this->withToken($token)->withHeaders($headers)->postJson('/auth/two-factor')->assertOk();
 
-    $code = currentOtp($user->refresh()->twoFactorSecret());
+    $code = currentOtp(notNull($user->refresh()->twoFactorSecret()));
     $this->withToken($token)->withHeaders($headers)->postJson('/auth/two-factor/confirm', ['code' => $code])->assertNoContent();
 
     expect($user->refresh()->hasEnabledTwoFactor())->toBeTrue();
@@ -682,9 +679,9 @@ it('still refuses an account that became unverified WHILE its factor was checked
 
     app()->bind(ChallengeTwoFactor::class, fn ($app) => new class($app) extends ChallengeTwoFactor
     {
-        public function __construct($app)
+        public function __construct(Application $app)
         {
-            parent::__construct($app['auth']->createUserProvider('users'), $app->make(TwoFactorProvider::class));
+            parent::__construct(notNull($app->make('auth')->createUserProvider('users')), $app->make(TwoFactorProvider::class));
         }
 
         public function __invoke(int|string $userId, #[SensitiveParameter] ?string $code, #[SensitiveParameter] ?string $recoveryCode): Authenticatable
@@ -795,13 +792,13 @@ it('labels the authenticator entry with the email, or the id when there is none'
     {
         protected $table = 'users';
 
-        public function getEmailAttribute(): ?string
+        public function getEmailAttribute(): null
         {
             return null;
         }
     };
     $id = User::factory()->create()->getKey();
-    $model = $anonymous::query()->findOrFail($id);
+    $model = $anonymous::query()->whereKey($id)->firstOrFail();
 
     expect(app(EnableTwoFactor::class)($model)['otpauth_uri'])->toContain(':'.$id.'?');
 });
@@ -919,6 +916,11 @@ it('answers 422, not 500, for a recovery code stored under a hasher the app has 
     $challenge = $this->postJson('/auth/login', ['email' => $user->email, 'password' => 'password'])->json('challenge_token');
 
     $this->postJson('/auth/two-factor-challenge', ['challenge_token' => $challenge, 'recovery_code' => 'RECOVERY-CODE-1'])->assertStatus(422);
+
+    config(['lukk.migrate_bcrypt' => true]);
+    $challenge = $this->postJson('/auth/login', ['email' => $user->email, 'password' => 'password'])->json('challenge_token');
+    $this->postJson('/auth/two-factor-challenge', ['challenge_token' => $challenge, 'recovery_code' => 'RECOVERY-CODE-1'])->assertOk();
+    expect($user->refresh()->useRecoveryCode('RECOVERY-CODE-1'))->toBeFalse();
 });
 
 it('refuses to re-confirm two-factor that is already on', function () {
@@ -929,7 +931,7 @@ it('refuses to re-confirm two-factor that is already on', function () {
     $this->freezeSecond();
     $user = User::factory()->create();
     $secret = confirmedTwoFactor($user);
-    $confirmedAt = $user->refresh()->two_factor_confirmed_at->getTimestamp();
+    $confirmedAt = notNull($user->refresh()->two_factor_confirmed_at)->getTimestamp();
     $token = start()($user->id, ['amr' => ['pwd', 'otp', 'mfa']])->accessToken;
     $headers = confirmedHeaders($token);
     $this->travel(60)->seconds();
@@ -937,7 +939,7 @@ it('refuses to re-confirm two-factor that is already on', function () {
     $this->withToken($token)->withHeaders($headers)->postJson('/auth/two-factor/confirm', ['code' => currentOtp($secret)])
         ->assertStatus(409)->assertJsonValidationErrors(['code' => 'Two-factor authentication is already enabled.']);
 
-    expect($user->refresh()->two_factor_confirmed_at->getTimestamp())->toBe($confirmedAt);
+    expect(notNull($user->refresh()->two_factor_confirmed_at)->getTimestamp())->toBe($confirmedAt);
     Event::assertNotDispatched(TwoFactorAuthenticationConfirmed::class);
 });
 

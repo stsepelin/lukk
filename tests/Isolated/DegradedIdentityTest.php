@@ -37,7 +37,7 @@ it('mounts the routes at /auth and names the default guard api when path and gua
 it('still mounts the routes whose feature flag defaults on when the flag is missing', function (string $method, string $uri) {
     // Absent is a config cached before the key existed, not a decision to switch the feature off: a
     // silently unmounted route is a 404 on a documented endpoint with nothing in the log to explain it.
-    $mounted = collect(app('router')->getRoutes())
+    $mounted = collect(app('router')->getRoutes()->getRoutes())
         ->contains(fn ($route) => $route->uri() === $uri && in_array($method, $route->methods(), true));
 
     expect($mounted)->toBeTrue();

@@ -44,7 +44,8 @@ it('rolls the user row back too when the provider is on another connection', fun
 
     // A multi-step anonymize that fails halfway — the documented use for this callback, and so its
     // most likely failure rather than its least.
-    Lukk::deleteUserUsing(function ($subject) {
+    Lukk::deleteUserUsing(function ($subject) use ($user) {
+        assert($subject === $user);
         $subject->forceDelete();
 
         throw new RuntimeException('anonymize failed halfway');
@@ -109,7 +110,8 @@ it('erases a non-Eloquent user, which has no connection to nest on', function ()
         }
     };
 
-    Lukk::deleteUserUsing(function ($subject) {
+    Lukk::deleteUserUsing(function ($subject) use ($user) {
+        assert($subject === $user);
         $subject->erased = true;
     });
 

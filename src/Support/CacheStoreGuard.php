@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace Lukk\Support;
 
+use Illuminate\Cache\ApcStore;
 use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\FailoverStore;
+use Illuminate\Cache\MemoizedStore;
 use Illuminate\Cache\NullStore;
+use Illuminate\Cache\SessionStore;
+use Illuminate\Cache\StorageStore;
 use Illuminate\Contracts\Cache\Repository;
 use RuntimeException;
 
@@ -23,7 +28,7 @@ use RuntimeException;
  */
 class CacheStoreGuard
 {
-    public static function assertCanHoldRevocations(Repository $store): void
+    public static function assertCanHoldRevocations(Repository $store, bool $atomic = false): void
     {
         if (! app()->environment('production')) {
             return;
@@ -38,6 +43,25 @@ class CacheStoreGuard
                 .'nothing another process can see. Point LUKK_DENYLIST_STORE at a shared, persistent '
                 .'store (Redis) — and never one your deploy flushes, since `cache:clear` would '
                 .'resurrect every token revoked in the last access_ttl.'
+            );
+        }
+
+        // A failover store can switch between independent histories. A memoized read can
+        // outlive another worker's write, and a session store is private to one session.
+        // Match the built-ins exactly. A custom store can supply stronger guarantees.
+        if (in_array($driver::class, [FailoverStore::class, MemoizedStore::class, SessionStore::class], true)) {
+            throw new RuntimeException(
+                'lukk cannot use the ['.class_basename($driver).'] cache store for revocation. '
+                .'Point LUKK_DENYLIST_STORE at one shared, authoritative store.',
+            );
+        }
+
+        // StorageStore::add and Repository's fallback for APC both read before writing.
+        // Keep ordinary denylist reads and writes available to single-host APC installs.
+        if ($atomic && in_array($driver::class, [ApcStore::class, StorageStore::class], true)) {
+            throw new RuntimeException(
+                'lukk cannot use the ['.class_basename($driver).'] cache store for single-use credentials. '
+                .'Point LUKK_DENYLIST_STORE at a shared store with atomic add, such as Redis.',
             );
         }
     }

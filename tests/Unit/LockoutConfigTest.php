@@ -8,7 +8,12 @@ uses()->group('lockout');
 
 beforeEach(fn () => $this->freezeSecond());
 
-/** The repository the container builds for the lockout config set here, and when it would release a lock. */
+/**
+ * The repository the container builds for the lockout config set here, and when it would release a lock.
+ *
+ * @param  array<string, mixed>  $lockout
+ * @return array{int, int|null}
+ */
 function lockoutFor(array $lockout): array
 {
     config(['lukk.lockout' => $lockout]);

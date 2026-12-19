@@ -63,12 +63,9 @@ class PasskeyChallengeStore
      * writes only when the key is absent and reports whether it did. Whoever wins the claim owns the
      * challenge; a loser gets null exactly as if the challenge had already been consumed.
      *
-     * Atomic only where the STORE implements `add()` natively — Redis, Memcached, database, file,
-     * DynamoDB. A store without it (APC, the memoizing decorator, array) makes the cache Repository
-     * fall back to get-then-put, which reopens this race. The TOTP replay marker has the same limit,
-     * and `CacheStoreGuard` deliberately refuses neither: APC is a legitimate single-host choice,
-     * refusing it would also break the denylist on those installs, and such a rule belongs in that
-     * shared guard rather than in one of its three users.
+     * The configured store must provide atomic add. In production the service provider
+     * rejects built-in drivers known to split the read and write. Custom drivers must
+     * keep the same guarantee across workers.
      *
      * The claim is keyed on the challenge VALUE, not on the storage key, because the registration key
      * is reused per user: keyed on it, a user retrying enrolment within the TTL would find every fresh

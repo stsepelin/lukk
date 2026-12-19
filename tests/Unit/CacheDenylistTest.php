@@ -12,6 +12,10 @@ it('asks the store nothing when there is no token id to look up', function () {
     {
         public int $manyCalls = 0;
 
+        /**
+         * @param  list<string>  $keys
+         * @return array<string, mixed>
+         */
         public function many(array $keys)
         {
             $this->manyCalls++;
@@ -48,4 +52,10 @@ it('keeps its markers in the configured store, not the default one', function ()
 
     expect((new CacheDenylist(['denylist_store' => 'shared']))->has('jti', 'jti-1'))->toBeTrue()
         ->and((new CacheDenylist([]))->has('jti', 'jti-1'))->toBeFalse();
+
+    // The store may report a failed write without throwing. Neither revoke may report success.
+    config(['cache.stores.failed' => ['driver' => 'null']]);
+    $failed = new CacheDenylist(['denylist_store' => 'failed']);
+    expect(fn () => $failed->revokeJti('jti-2', 60))->toThrow(RuntimeException::class, 'Could not store a Lukk revocation.')
+        ->and(fn () => $failed->revokeFamily('family-2', 60))->toThrow(RuntimeException::class, 'Could not store a Lukk revocation.');
 });

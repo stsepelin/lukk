@@ -34,7 +34,7 @@ it('lets a subclass add its own fields via fields()', function () {
     {
         protected function fields(Request $request): array
         {
-            return ['email' => $this->email];
+            return ['email' => $this->resource->email];
         }
     };
 

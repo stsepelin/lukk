@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Support\Timebox;
+use Illuminate\Testing\TestResponse;
 use Lukk\Actions\ConfirmPasswordUnchanged;
 use Lukk\Auth\ChallengeToken;
 use Lukk\Auth\LoginRateLimiter;
@@ -20,6 +21,7 @@ use Lukk\Lockout\DatabaseLockoutRepository;
 use Lukk\Models\Lockout;
 use Lukk\Tests\Fixtures\User;
 use PragmaRX\Google2FA\Google2FA;
+use Symfony\Component\HttpFoundation\Response;
 
 beforeEach(function () {
     // The cap is what's under test, so keep the decaying throttles out of the way.
@@ -33,8 +35,12 @@ beforeEach(function () {
     ]);
 });
 
-/** One failed login, with guards forgotten so each attempt is a fresh request (see CLAUDE.md). */
-function failLogin(string $email = 'victim@y.com')
+/**
+ * One failed login, with guards forgotten so each attempt is a fresh request (see CLAUDE.md).
+ *
+ * @return TestResponse<Response>
+ */
+function failLogin(string $email = 'victim@y.com'): TestResponse
 {
     app('auth')->forgetGuards();
 
@@ -330,8 +336,12 @@ it('creates a first-failure counter before the counting transaction opens', func
 // §5.2.2 cap — keyed on the user id, since the caller is already authenticated.
 // ---------------------------------------------------------------------------
 
-/** One failed step-up confirmation. */
-function failStepUp(string $access)
+/**
+ * One failed step-up confirmation.
+ *
+ * @return TestResponse<Response>
+ */
+function failStepUp(string $access): TestResponse
 {
     app('auth')->forgetGuards();
 
@@ -419,7 +429,7 @@ it('clears a step-up lock on a password reset, since those failures are now mean
     app('auth')->forgetGuards();
     $this->postJson('/auth/reset-password', [
         'email' => 'victim@y.com',
-        'token' => Password::broker()->createToken($user),
+        'token' => Password::createToken($user),
         'password' => 'new-password-1',
         'password_confirmation' => 'new-password-1',
     ])->assertOk();
@@ -501,7 +511,7 @@ it('does not let a look-alike account share, or clear, another account\'s lock',
     app('auth')->forgetGuards();
     $this->postJson('/auth/reset-password', [
         'email' => $lookalike->email,
-        'token' => Password::broker()->createToken($lookalike),
+        'token' => Password::createToken($lookalike),
         'password' => 'new-password-1',
         'password_confirmation' => 'new-password-1',
     ])->assertOk();
@@ -783,6 +793,7 @@ it('keeps a repository written against the base contract working, locking at the
     $inner = new DatabaseLockoutRepository(3, 0);
     $legacy = new class($inner) implements LockoutRepository
     {
+        /** @var list<string> */
         public array $calls = [];
 
         public function __construct(private LockoutRepository $inner) {}

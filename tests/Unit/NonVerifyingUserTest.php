@@ -25,6 +25,7 @@ it('lets a user with no email verification through the verified-email gate', fun
 
 it('sends nothing to a user with no email verification, and still answers 202', function () {
     $send = Mockery::mock(SendEmailVerification::class);
+    assert($send instanceof SendEmailVerification);
     $send->shouldNotReceive('__invoke');
 
     $response = (new EmailVerificationNotificationController)(requestAsPlainUser(), $send);

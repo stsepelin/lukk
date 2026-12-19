@@ -20,6 +20,8 @@ use Lukk\Support\NewPasskey;
 use Lukk\Tests\Fixtures\InMemoryPasskeyRepository;
 use Lukk\Tests\Fixtures\PasswdColumnUser;
 use Lukk\Tests\Fixtures\User;
+use Orchestra\Testbench\TestCase;
+use Symfony\Component\HttpFoundation\Response;
 
 uses()->group('password-reset');
 
@@ -54,20 +56,20 @@ it('points the reset link at the SPA frontend with the token + email', function 
     $notification = new ResetPasswordNotification('the-token');
 
     config(['lukk.password_reset.frontend_url' => 'https://app.test/reset']);
-    expect($notification->toMail($user)->actionUrl)->toBe('https://app.test/reset?token=the-token&email=a%40b.c');
+    expect(mailActionUrl($notification->toMail($user)))->toBe('https://app.test/reset?token=the-token&email=a%40b.c');
 
     // Joins with `&` when the configured URL already carries a query string.
     config(['lukk.password_reset.frontend_url' => 'https://app.test/reset?ref=x']);
-    expect($notification->toMail($user)->actionUrl)->toBe('https://app.test/reset?ref=x&token=the-token&email=a%40b.c');
+    expect(mailActionUrl($notification->toMail($user)))->toBe('https://app.test/reset?ref=x&token=the-token&email=a%40b.c');
 
     // Unset (an unset env, or a config cached before the key): a relative link, not a TypeError from
     // `str_contains(null, …)` under strict_types.
     config(['lukk.password_reset.frontend_url' => null]);
-    expect($notification->toMail($user)->actionUrl)->toBe('?token=the-token&email=a%40b.c');
+    expect(mailActionUrl($notification->toMail($user)))->toBe('?token=the-token&email=a%40b.c');
 
     // `env()` turns the literal "false" into a boolean — the same relative link, not a TypeError.
     config(['lukk.password_reset.frontend_url' => false]);
-    expect($notification->toMail($user)->actionUrl)->toBe('?token=the-token&email=a%40b.c');
+    expect(mailActionUrl($notification->toMail($user)))->toBe('?token=the-token&email=a%40b.c');
 });
 
 it('resets the password with a valid token and fires PasswordReset', function () {
@@ -188,7 +190,7 @@ it('mints and verifies reset tokens through the configured broker', function () 
 
     // reset-password verifies against the same configured broker.
     $this->postJson('/auth/reset-password', [
-        'token' => Password::broker('alt')->createToken($user),
+        'token' => resetBroker('alt')->createToken($user),
         'email' => 'a@b.c',
         'password' => 'new-password-123',
         'password_confirmation' => 'new-password-123',
@@ -210,7 +212,11 @@ it('logs in with the new password after a reset', function () {
         ->assertOk()->assertJsonStructure(['access_token']);
 });
 
-/** Spy on the Timebox; read `->seen` for the budget each forgot-password request was boxed in. */
+/**
+ * Spy on the Timebox; read `->seen` for the budget each forgot-password request was boxed in.
+ *
+ * @return Timebox&object{seen: list<int>}
+ */
 function resetBudgets(): object
 {
     $spy = new class extends Timebox
@@ -254,11 +260,13 @@ it('does no extra hashing on a miss — the box, not a second derivation, equali
 
         public function __construct(private readonly Hasher $inner) {}
 
+        /** @return array<string, mixed> */
         public function info($hashedValue): array
         {
             return $this->inner->info($hashedValue);
         }
 
+        /** @param array<string, mixed> $options */
         public function make($value, array $options = []): string
         {
             $this->made++;
@@ -266,11 +274,13 @@ it('does no extra hashing on a miss — the box, not a second derivation, equali
             return $this->inner->make($value, $options);
         }
 
+        /** @param array<string, mixed> $options */
         public function check($value, $hashedValue, array $options = []): bool
         {
             return $this->inner->check($value, $hashedValue, $options);
         }
 
+        /** @param array<string, mixed> $options */
         public function needsRehash($hashedValue, array $options = []): bool
         {
             return $this->inner->needsRehash($hashedValue, $options);
@@ -328,7 +338,8 @@ it('answers every failed reset with the one generic token message', function () 
     ])->assertStatus(422)->assertJsonValidationErrors(['email' => __('passwords.token')]);
 });
 
-function resetTo(object $test, User $user, string $password = 'new-password-1'): TestResponse
+/** @return TestResponse<Response> */
+function resetTo(TestCase $test, User $user, string $password = 'new-password-1'): TestResponse
 {
     return $test->postJson('/auth/reset-password', [
         'email' => $user->email,
@@ -415,7 +426,11 @@ it('removes the passkeys of a store that is not the passkeys table when asked', 
     expect($store->rows)->toBe([]);
 });
 
-/** Spy on the Timebox around a reset: the budget each request was boxed in, and whether it returned early. */
+/**
+ * Spy on the Timebox around a reset: the budget each request was boxed in, and whether it returned early.
+ *
+ * @return Timebox&object{seen: list<array{int, bool}>}
+ */
 function resetBoxes(): object
 {
     $spy = new class extends Timebox

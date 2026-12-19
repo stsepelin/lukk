@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Lukk\Http\Requests\RegisterRequest;
 use Lukk\Tests\Fixtures\User;
 use Lukk\Tests\UsernameTestCase;
 
@@ -37,7 +38,7 @@ it('registers by username instead of email', function () {
         'password_confirmation' => 'new-password-123',
     ])->assertOk()->assertJsonStructure(['access_token']);
 
-    $user = User::where('username', 'newbie')->first();
+    $user = User::where('username', 'newbie')->firstOrFail();
     expect($user)->not->toBeNull()->and($user->name)->toBe('New User');
 });
 
@@ -51,4 +52,7 @@ it('refuses a username that is not valid UTF-8 before the uniqueness query', fun
     ], ['Accept' => 'application/json'])->assertStatus(422)->assertJsonValidationErrors('username');
 
     expect(collect(DB::getQueryLog())->filter(fn ($q) => str_contains($q['query'], 'users')))->toBeEmpty();
+
+    // Pin the UTF-8 check independently of the invisible-character rule.
+    expect(failedRulesFor((new RegisterRequest)->rules(), ['username' => "\xFF"], 'username'))->toHaveKey('Regex');
 });

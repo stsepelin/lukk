@@ -98,6 +98,7 @@ it('fires AccountDeleting with the intact user, and AccountDeleted after the fac
     $deleting = $deleted = null;
 
     Event::listen(AccountDeleting::class, function (AccountDeleting $e) use (&$deleting) {
+        assert($e->user instanceof User);
         $deleting = [
             'key' => $e->user->getKey(),
             // The model is still whole here — that is the documented contract, and the last chance a
@@ -119,8 +120,25 @@ it('fires AccountDeleting with the intact user, and AccountDeleted after the fac
         ];
     });
 
-    deleteAccount()($user);
+    // A caller can still roll back after the action releases its savepoints.
+    // Downstream processors must not see an erasure in that case.
+    DB::beginTransaction();
+    try {
+        deleteAccount()($user);
+        expect($deleted)->toBeNull();
+    } finally {
+        DB::rollBack();
+    }
+    expect($deleted)->toBeNull();
+    $user = User::findOrFail($user->getKey());
+    assert($user instanceof User);
 
+    DB::transaction(function () use ($user, &$deleted) {
+        deleteAccount()($user);
+        expect($deleted)->toBeNull();
+    });
+
+    assert($deleting !== null && $deleted !== null);
     expect($deleting['key'])->toBe($user->getKey())
         ->and($deleting['identifier'])->toBe('subject@example.test')
         ->and($deleting['level'])->toBeGreaterThan($baseline)  // INSIDE the transaction
@@ -155,7 +173,8 @@ it('rolls the whole erasure back when an app listener throws', function () {
 });
 
 it('lets an app anonymize instead of deleting', function () {
-    Lukk::deleteUserUsing(function (User $user) {
+    Lukk::deleteUserUsing(function ($user) {
+        assert($user instanceof User);
         // What a real anonymization must remember: the two-factor columns live ON this row, so a
         // survivor keeps a working authenticator unless they are cleared here.
         $user->forceFill([
@@ -172,7 +191,7 @@ it('lets an app anonymize instead of deleting', function () {
 
     deleteAccount()($user);
 
-    $survivor = User::find($user->getKey());
+    $survivor = User::query()->whereKey($user->getKey())->firstOrFail();
 
     expect($survivor)->not->toBeNull()
         ->and($survivor->email)->toStartWith('anonymized-')
@@ -362,7 +381,7 @@ it('sweeps the pending password-reset row, which nothing else garbage-collects',
     // sense. The sweep was entirely unpinned before this test.
     config(['lukk.features.password_reset' => true]);
     $user = User::factory()->create(['email' => 'sweep@example.test']);
-    Password::broker()->createToken($user);
+    Password::createToken($user);
     expect(DB::table('password_reset_tokens')->count())->toBe(1);
 
     app(DeleteAccount::class)($user);
@@ -390,7 +409,7 @@ it('sweeps the CONFIGURED broker, not whatever the default one points at', funct
     Schema::drop('password_reset_tokens');
 
     $user = User::factory()->create(['email' => 'broker@example.test']);
-    Password::broker('lukkbroker')->createToken($user);
+    resetBroker('lukkbroker')->createToken($user);
     expect(DB::table('lukk_password_resets')->count())->toBe(1);
 
     app(DeleteAccount::class)($user);
@@ -539,7 +558,7 @@ class SoftDeletingUser extends User
 it('erases a soft-deleting user for real', function () {
     // `delete()` on a SoftDeletes model only stamps `deleted_at`: every column of personal data stays.
     Schema::table('users', fn (Blueprint $table) => $table->softDeletes());
-    $user = SoftDeletingUser::query()->findOrFail(User::factory()->create()->getKey());
+    $user = SoftDeletingUser::query()->whereKey(User::factory()->create()->getKey())->firstOrFail();
 
     app(DeleteAccount::class)($user);
 

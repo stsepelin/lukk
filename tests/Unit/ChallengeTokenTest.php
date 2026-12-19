@@ -366,6 +366,21 @@ it('claims the spend in the denylist store, under its own key', function () {
 
     expect(cache()->store('denylist')->get('lukk:challenge-spent:'.$jti))->toBeTrue()
         ->and(cache()->store()->get('lukk:challenge-spent:'.$jti))->toBeNull();
+
+    // A custom denylist must not let the separate challenge claim use a per-worker store.
+    $service = new ChallengeToken(Lukk::guardConfig(), app(Denylist::class));
+    $next = $service->issue('2fa', 42, 300);
+    app()->detectEnvironment(fn () => 'production');
+    try {
+        expect(fn () => $service->consume('2fa', $next))->toThrow(RuntimeException::class, 'lukk cannot use the [ArrayStore] cache store');
+
+        // APC can hold revocations on a single host, but cannot atomically claim a challenge.
+        config(['cache.stores.apc' => ['driver' => 'apc'], 'lukk.denylist_store' => 'apc']);
+        $apc = new ChallengeToken(Lukk::guardConfig(), app(Denylist::class));
+        expect(fn () => $apc->consume('2fa', $next))->toThrow(RuntimeException::class, 'lukk cannot use the [ApcStore] cache store for single-use credentials');
+    } finally {
+        app()->detectEnvironment(fn () => 'testing');
+    }
 });
 
 it('refuses a challenge with an empty subject', function () {

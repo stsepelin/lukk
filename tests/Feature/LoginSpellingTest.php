@@ -9,9 +9,11 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Testing\TestResponse;
 use Lukk\Lukk;
 use Lukk\Models\Lockout;
 use Lukk\Tests\Fixtures\User;
+use Symfony\Component\HttpFoundation\Response;
 
 /*
  * The login throttle and the lockout key on the identifier's FOLD, which caps guessing only while every
@@ -41,7 +43,8 @@ function phoneUser(): User
     return tap(User::factory()->create(['password' => bcrypt('correct')]), fn (User $user) => $user->forceFill(['phone' => 5550100])->save());
 }
 
-function loginAs(string $phone, string $password = 'correct')
+/** @return TestResponse<Response> */
+function loginAs(string $phone, string $password = 'correct'): TestResponse
 {
     app('auth')->forgetGuards();
 
@@ -54,6 +57,7 @@ class OpaquePhone
     public function __construct(public readonly int $digits) {}
 }
 
+/** @implements CastsAttributes<OpaquePhone|null, mixed> */
 class OpaquePhoneCast implements CastsAttributes
 {
     public function get(Model $model, string $key, mixed $value, array $attributes): ?OpaquePhone

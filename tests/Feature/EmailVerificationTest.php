@@ -103,7 +103,7 @@ it('resends the verification link (202) pointing at lukk\'s signed route', funct
 
     Notification::assertSentTo($user, VerifyEmail::class, function (VerifyEmail $notification) use ($user) {
         // Building the mail exercises lukk's createUrlUsing override → the link targets our route.
-        expect($notification->toMail($user)->actionUrl)->toContain('/auth/email/verify/');
+        expect(mailActionUrl($notification->toMail($user)))->toContain('/auth/email/verify/');
 
         return true;
     });

@@ -2,8 +2,14 @@
 
 declare(strict_types=1);
 
+use Illuminate\Auth\EloquentUserProvider;
+use Illuminate\Cache\FailoverStore;
+use Illuminate\Cache\MemoizedStore;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Cache\Repository;
+use Illuminate\Cache\SessionStore;
+use Illuminate\Cache\StorageStore;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Lukk\Contracts\LockoutRepository;
@@ -11,7 +17,10 @@ use Lukk\Contracts\TwoFactorProvider;
 use Lukk\Contracts\WebAuthnCeremony;
 use Lukk\Lukk;
 use Lukk\LukkServiceProvider;
+use Lukk\Passkeys\PasskeyChallengeStore;
+use Lukk\Support\CacheStoreGuard;
 use Lukk\Support\UnclaimedSessions;
+use Lukk\Tests\Fixtures\Admin;
 use Lukk\Tests\Fixtures\User;
 use PragmaRX\Google2FA\Google2FA;
 
@@ -23,7 +32,7 @@ function requestFrom(string $ip = '203.0.113.9'): Request
 /** @return array<int, Limit> */
 function limits(string $name, ?Request $request = null): array
 {
-    $out = app(RateLimiter::class)->limiter($name)($request ?? requestFrom());
+    $out = notNull(app(RateLimiter::class)->limiter($name))($request ?? requestFrom());
 
     return is_array($out) ? $out : [$out];
 }
@@ -132,8 +141,8 @@ it('builds the TOTP provider from the configured issuer and a clamped window', f
     config(['lukk.two_factor' => ['window' => 25]]);
     $totp = fresh(TwoFactorProvider::class);
     $secret = $totp->generateSecret();
-    expect($totp->verify($secret, $engine->oathTotp($secret, $engine->getTimestamp() - 10)))->toBeTrue()
-        ->and($totp->verify($secret, $engine->oathTotp($secret, $engine->getTimestamp() - 11)))->toBeFalse();
+    expect($totp->verify($secret, $engine->oathTotp($secret, $engine->getTimestamp() + 1)))->toBeTrue()
+        ->and($totp->verify($secret, $engine->oathTotp($secret, $engine->getTimestamp() - 2)))->toBeFalse();
 
     config(['lukk.two_factor' => ['window' => -3]]);
     $totp = fresh(TwoFactorProvider::class);
@@ -157,7 +166,7 @@ it('defaults the TOTP window to one step each way, and survives a block that is 
 
 it('reads a non-numeric TOTP window as 0, not as the widest one', function (mixed $window) {
     // PHP 8 compares an int with a non-numeric string as strings, so without the cast
-    // `min(10, 'abc')` is 10: a typo would admit 21 codes instead of one.
+    // `min(1, 'abc')` is 1. A typo would admit three codes instead of one.
     config(['lukk.two_factor' => ['window' => $window]]);
     $totp = fresh(TwoFactorProvider::class);
     $secret = $totp->generateSecret();
@@ -197,6 +206,25 @@ it('keeps revocations in the configured store, and refuses one that cannot hold 
     app()->detectEnvironment(fn () => 'production');
     try {
         expect(fn () => fresh(UnclaimedSessions::class))->toThrow(RuntimeException::class, 'lukk cannot use the [ArrayStore] cache store');
+
+        // Some of these built-in drivers arrived during the supported Laravel releases.
+        foreach ([FailoverStore::class, MemoizedStore::class, SessionStore::class, StorageStore::class] as $driver) {
+            if (class_exists($driver)) {
+                $store = new Repository((new ReflectionClass($driver))->newInstanceWithoutConstructor());
+                $reason = $driver === StorageStore::class
+                    ? 'for single-use credentials. Point LUKK_DENYLIST_STORE at a shared store with atomic add, such as Redis.'
+                    : 'for revocation. Point LUKK_DENYLIST_STORE at one shared, authoritative store.';
+                expect(fn () => CacheStoreGuard::assertCanHoldRevocations($store, true))
+                    ->toThrow(RuntimeException::class, 'lukk cannot use the ['.class_basename($driver).'] cache store '.$reason);
+            }
+        }
+
+        // APC can keep a single host's revocations, but its add() is a read followed by a write.
+        config(['lukk.denylist_store' => 'apc', 'cache.stores.apc' => ['driver' => 'apc']]);
+        expect(fresh(UnclaimedSessions::class))->toBeInstanceOf(UnclaimedSessions::class);
+        foreach ([TwoFactorProvider::class, PasskeyChallengeStore::class] as $service) {
+            expect(fn () => fresh($service))->toThrow(RuntimeException::class, 'lukk cannot use the [ApcStore] cache store');
+        }
     } finally {
         app()->detectEnvironment(fn () => 'testing');
     }
@@ -204,15 +232,21 @@ it('keeps revocations in the configured store, and refuses one that cannot hold 
 
 it('resolves an extra guard with no provider of its own to lukk.user_provider, and the default guard by name', function () {
     $provider = app()->getProvider(LukkServiceProvider::class);
-    $for = fn (string $guard) => (fn () => $this->userProviderFor($guard))->call($provider);
-    config(['auth.providers.others' => ['driver' => 'eloquent', 'model' => Lukk\Tests\Fixtures\Admin::class]]);
+    assert($provider instanceof LukkServiceProvider);
+    $for = function (string $guard) use ($provider) {
+        $users = (fn () => $this->userProviderFor($guard))->call($provider);
+        assert($users instanceof EloquentUserProvider);
+
+        return $users;
+    };
+    config(['auth.providers.others' => ['driver' => 'eloquent', 'model' => Admin::class]]);
 
     config(['lukk.user_provider' => 'others', 'auth.guards.extra' => ['driver' => 'lukk-jwt']]);
-    expect($for('extra')->getModel())->toBe(Lukk\Tests\Fixtures\Admin::class);
+    expect($for('extra')->getModel())->toBe(Admin::class);
 
     // Renamed default guard: still the default branch, so `auth.guards.members.provider` is not consulted.
     config(['lukk.guard' => 'members', 'auth.guards.members' => ['driver' => 'lukk-jwt', 'provider' => 'users']]);
-    expect($for('members')->getModel())->toBe(Lukk\Tests\Fixtures\Admin::class);
+    expect($for('members')->getModel())->toBe(Admin::class);
 });
 
 it('refuses a numeric guard name at boot, naming it', function () {

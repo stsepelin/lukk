@@ -7,11 +7,16 @@ use Lukk\Contracts\Denylist;
 use Lukk\Contracts\RefreshTokenRepository;
 use Lukk\Tests\Fixtures\User;
 
-/** A denylist that records every write, so a test can count them. */
+/**
+ * A denylist that records every write, so a test can count them.
+ *
+ * @return Denylist&object{writes: list<array{string, string}>}
+ */
 function recordingDenylist(): Denylist
 {
     return new class implements Denylist
     {
+        /** @var list<array{string, string}> */
         public array $writes = [];
 
         public function revokeJti(string $jti, int $ttlSeconds): void
@@ -91,6 +96,7 @@ it('keeps a presented token on the denylist for at least a second, however close
     $ttls = [];
     app()->instance(Denylist::class, new class($ttls) implements Denylist
     {
+        /** @param list<int> $ttls */
         public function __construct(private array &$ttls) {}
 
         public function revokeJti(string $jti, int $ttlSeconds): void

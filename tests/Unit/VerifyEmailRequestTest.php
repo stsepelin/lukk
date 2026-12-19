@@ -12,7 +12,7 @@ function verifyRequestFor(int|string $id): VerifyEmailRequest
 {
     $request = VerifyEmailRequest::create('/auth/email/verify/'.$id.'/hash');
     $route = (new Route('GET', 'auth/email/verify/{id}/{hash}', []))->bind($request);
-    $route->setParameter('id', $id);
+    $route->setParameter('id', (string) $id);
     $request->setRouteResolver(fn () => $route);
 
     return $request;

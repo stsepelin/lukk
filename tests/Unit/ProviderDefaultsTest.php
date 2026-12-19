@@ -112,7 +112,7 @@ it('signs the verification link for the configured number of minutes', function 
     $configured === null ? withoutKeys('email_verification.expire') : config(['lukk.email_verification.expire' => $configured]);
     $this->freezeSecond();
 
-    $url = (VerifyEmail::$createUrlCallback)(User::factory()->create());
+    $url = notNull(VerifyEmail::$createUrlCallback)(User::factory()->create());
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
 
     expect((int) $query['expires'])->toBe(now()->addMinutes($minutes)->getTimestamp());
@@ -131,7 +131,7 @@ it('refuses to boot guards that are not isolated', function () {
 it('points a notification at lukk only when its feature is switched on', function (string $feature, string $notification) {
     // An unset flag is not a decision to take over the host application's own verification or reset
     // emails — these default OFF, unlike the routes that default on.
-    $boot = function (mixed $flag) use ($feature, $notification) {
+    $boot = function (mixed $flag) use ($feature, $notification): ?Closure {
         $notification::$createUrlCallback = null;
         config(["lukk.features.{$feature}" => $flag]);
         (new LukkServiceProvider(app()))->boot();

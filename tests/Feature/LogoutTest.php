@@ -8,6 +8,7 @@ use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Routing\Route as RoutingRoute;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Testing\TestResponse;
 use Lukk\Actions\EndSession;
 use Lukk\Contracts\Denylist;
 use Lukk\Contracts\LogoutResponse;
@@ -16,6 +17,7 @@ use Lukk\Lukk;
 use Lukk\Models\RefreshToken;
 use Lukk\Support\TokenPair;
 use Lukk\Tests\Fixtures\User;
+use Symfony\Component\HttpFoundation\Response;
 
 // `POST /auth/logout` ends the session with EITHER credential the client holds: a valid access token,
 // or the refresh token. It used to sit behind `auth:{guard}`, so a client whose access token had
@@ -44,7 +46,7 @@ function familyIsLive(string $familyId): bool
 
 function routeFor(string $method, string $uri): RoutingRoute
 {
-    return collect(app('router')->getRoutes())
+    return collect(app('router')->getRoutes()->getRoutes())
         ->firstOrFail(fn ($route) => $route->uri() === $uri && in_array($method, $route->methods(), true));
 }
 
@@ -282,8 +284,13 @@ it('mounts logout without auth or a route throttle, unlike refresh', function ()
 // so a cross-origin page must pass a preflight) or `Sec-Fetch-Site` of `same-origin`/`none`.
 // ---------------------------------------------------------------------------
 
-/** A form-encoded POST carrying the refresh cookie, with the given extra headers. */
-function formLogout(string $refreshToken, array $headers = [])
+/**
+ * A form-encoded POST carrying the refresh cookie, with the given extra headers.
+ *
+ * @param  array<string, string>  $headers
+ * @return TestResponse<Response>
+ */
+function formLogout(string $refreshToken, array $headers = []): TestResponse
 {
     return test()->withUnencryptedCookie('__Host-refresh', $refreshToken)
         ->post('/auth/logout', [], $headers + ['Content-Type' => 'application/x-www-form-urlencoded']);
@@ -559,9 +566,11 @@ it('does no revocation work for an already-revoked token, and counts it against 
     revokeSession()(familyOf($pair->refreshToken));
 
     $denylist = app(Denylist::class);
+    /** @var ArrayObject<int, string> $writes */
     $writes = new ArrayObject;
     app()->instance(Denylist::class, new class($denylist, $writes) implements Denylist
     {
+        /** @param ArrayObject<int, string> $writes */
         public function __construct(private Denylist $inner, private ArrayObject $writes) {}
 
         public function revokeJti(string $jti, int $ttlSeconds): void

@@ -2,14 +2,16 @@
 
 declare(strict_types=1);
 
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Lukk\Http\Responses\EmailVerificationResponse;
 use Lukk\Http\Responses\LoginResponse;
 use Lukk\Http\Responses\LogoutResponse;
+use Lukk\Http\Responses\RefreshResponse;
 use Lukk\Lukk;
 use Lukk\Support\TokenPair;
 
-function emit(TokenPair $pair)
+function emit(TokenPair $pair): JsonResponse
 {
     return (new LoginResponse($pair))->toResponse(Request::create('/auth/login', 'POST'));
 }
@@ -64,25 +66,39 @@ it('puts the refresh token in a __Host- cookie and omits it from the body in coo
 });
 
 it('carries no Domain even under SESSION_DOMAIN — a __Host- cookie with one is discarded', function () {
-    // `CookieJar` resolves the domain as `$domain ?: $this->domain`, and its default is seeded from
-    // `session.domain`. Both `null` and `''` are falsy, so passing `domain: null` was NOT "no Domain" —
-    // it was "fall back to SESSION_DOMAIN". An app sharing a web session across subdomains therefore
-    // emitted `__Host-refresh` WITH `domain=.example.com`, which rfc6265bis §4.1.3.2 makes the browser
-    // ignore entirely: login answered 200, no cookie was stored, and the visitor was silently signed
-    // out when the access token lapsed. Testbench leaves `session.domain` null, so nothing exercised
-    // the fallback.
-    config(['lukk.cookie_mode' => true, 'session.domain' => '.example.com']);
+    $this->freezeSecond();
+    config(['lukk.cookie_mode' => true, 'session.domain' => '.example.com', 'lukk.refresh_ttl' => 3600]);
     app()->forgetInstance('cookie');
 
     $set = emit(new TokenPair('access.jwt', 'opaque-refresh', 900))->headers->getCookies()[0];
+    $expires = now()->getTimestamp() + 1800;
+    $rotated = (new RefreshResponse(new TokenPair('access.jwt', 'next-refresh', 900, $expires)))
+        ->toResponse(request())->headers->getCookies()[0];
     $clear = app(LogoutResponse::class)->toResponse(request())->headers->getCookies()[0];
 
-    expect($set->getName())->toBe('__Host-refresh')
-        ->and($set->getDomain())->toBeNull()
-        ->and((string) $set)->not->toContain('domain=')
-        // The clear has to match the set, or the cookie it exists to remove stays put.
-        ->and($clear->getName())->toBe('__Host-refresh')
-        ->and($clear->getDomain())->toBeNull();
+    foreach ([$set, $rotated, $clear] as $cookie) {
+        expect($cookie->getName())->toBe('__Host-refresh')
+            ->and($cookie->getDomain())->toBeNull()
+            ->and((string) $cookie)->not->toContain('domain=')
+            ->and($cookie->getPath())->toBe('/')
+            ->and($cookie->isSecure())->toBeTrue()
+            ->and($cookie->isHttpOnly())->toBeTrue()
+            ->and($cookie->getSameSite())->toBe('strict');
+    }
+
+    expect($set->getExpiresTime())->toBe(now()->getTimestamp() + 3600)
+        ->and($rotated->getValue())->toBe('next-refresh')
+        ->and($rotated->getExpiresTime())->toBe($expires)
+        // Symfony treats expiry zero as a session cookie. Use the first positive Unix second.
+        ->and($clear->getExpiresTime())->toBe(1)
+        ->and($clear->isCleared())->toBeTrue()
+        ->and(cookie()->make('unrelated', 'value')->getDomain())->toBe('.example.com');
+});
+
+it('keeps a zero-minute fallback as a session cookie', function () {
+    config(['lukk.cookie_mode' => true, 'lukk.refresh_ttl' => 59]);
+
+    expect(emit(new TokenPair('access.jwt', 'opaque-refresh', 900))->headers->getCookies()[0]->getExpiresTime())->toBe(0);
 });
 
 it('drops Secure and the __Host- prefix when lukk.cookie.secure is off (dev over http)', function () {

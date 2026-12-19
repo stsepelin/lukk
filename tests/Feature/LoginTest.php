@@ -9,6 +9,7 @@ use Illuminate\Contracts\Auth\UserProvider;
 use Illuminate\Contracts\Hashing\Hasher;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Hashing\Argon2IdHasher;
 use Illuminate\Hashing\BcryptHasher;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -20,7 +21,9 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Timebox;
 use Lukk\Actions\AttemptLogin;
 use Lukk\Auth\LoginRateLimiter;
+use Lukk\Http\Requests\LoginRequest;
 use Lukk\Lukk;
+use Lukk\Support\LegacyBcrypt;
 use Lukk\Tests\Fixtures\User;
 
 afterEach(function () {
@@ -35,53 +38,59 @@ afterEach(function () {
  * password comparison per attempt whether the account exists or not. Wraps the real driver rather
  * than replacing it, so every hash the request makes or checks is still a genuine bcrypt one.
  */
-function countingHasher(): object
+final class CountingHasher implements Hasher
 {
-    $spy = new class(app('hash')->driver()) implements Hasher
+    /** @var array<int, string> */
+    public array $checked = [];
+
+    public int $makes = 0;
+
+    /** A hasher that cannot judge the stored value — a rebound one with its own opinions. */
+    public bool $rehashThrows = false;
+
+    public function __construct(private readonly Hasher $inner) {}
+
+    /** @return array<string, mixed> */
+    public function info($hashedValue): array
     {
-        /** @var array<int, string> */
-        public array $checked = [];
+        return $this->inner->info($hashedValue);
+    }
 
-        public int $makes = 0;
+    /** @param array<string, mixed> $options */
+    public function make(#[SensitiveParameter] $value, array $options = []): string
+    {
+        $this->makes++;
 
-        /** A hasher that cannot judge the stored value — a rebound one with its own opinions. */
-        public bool $rehashThrows = false;
+        return $this->inner->make($value, $options);
+    }
 
-        public function __construct(private readonly Hasher $inner) {}
-
-        public function info($hashedValue): array
-        {
-            return $this->inner->info($hashedValue);
+    /** @param array<string, mixed> $options */
+    public function check(#[SensitiveParameter] $value, $hashedValue, array $options = []): bool
+    {
+        // Count only a check that DERIVES something. `AbstractHasher::check` returns false at once
+        // for a null or empty stored value, so counting that call would report work that never
+        // happened — and hide exactly the zero-work answer these tests exist to catch.
+        if ((string) $hashedValue !== '') {
+            $this->checked[] = (string) $value;
         }
 
-        public function make(#[SensitiveParameter] $value, array $options = []): string
-        {
-            $this->makes++;
+        return $this->inner->check($value, $hashedValue, $options);
+    }
 
-            return $this->inner->make($value, $options);
+    /** @param array<string, mixed> $options */
+    public function needsRehash($hashedValue, array $options = []): bool
+    {
+        if ($this->rehashThrows) {
+            throw new RuntimeException('cannot read this hash');
         }
 
-        public function check(#[SensitiveParameter] $value, $hashedValue, array $options = []): bool
-        {
-            // Count only a check that DERIVES something. `AbstractHasher::check` returns false at once
-            // for a null or empty stored value, so counting that call would report work that never
-            // happened — and hide exactly the zero-work answer these tests exist to catch.
-            if ((string) $hashedValue !== '') {
-                $this->checked[] = (string) $value;
-            }
+        return $this->inner->needsRehash($hashedValue, $options);
+    }
+}
 
-            return $this->inner->check($value, $hashedValue, $options);
-        }
-
-        public function needsRehash($hashedValue, array $options = []): bool
-        {
-            if ($this->rehashThrows) {
-                throw new RuntimeException('cannot read this hash');
-            }
-
-            return $this->inner->needsRehash($hashedValue, $options);
-        }
-    };
+function countingHasher(): CountingHasher
+{
+    $spy = new CountingHasher(app('hash')->driver());
 
     Hash::extend('counting', fn () => $spy);
     config(['hashing.driver' => 'counting']);
@@ -144,8 +153,12 @@ it('returns an identical response for an unknown user and a wrong password', fun
         ->and($wrongPassword->json())->toEqual($unknownUser->json());
 });
 
-/** The SHAPE of one attempt's work: which primitive ran, and how many times. */
-function kdfWork(object $hasher): array
+/**
+ * The SHAPE of one attempt's work: which primitive ran, and how many times.
+ *
+ * @return array{makes: int, checks: int}
+ */
+function kdfWork(CountingHasher $hasher): array
 {
     return ['makes' => $hasher->makes, 'checks' => count($hasher->checked)];
 }
@@ -327,19 +340,31 @@ it('leaves a provider whose table lukk cannot see alone', function () {
     config(['app.debug' => true, 'lukk.username' => 'mial']);
     Auth::provider('tableless', fn () => new class implements UserProvider
     {
-        public function retrieveById($identifier) {}
+        public function retrieveById($identifier)
+        {
+            return null;
+        }
 
-        public function retrieveByToken($identifier, $token) {}
+        public function retrieveByToken($identifier, $token)
+        {
+            return null;
+        }
 
         public function updateRememberToken(Authenticatable $user, $token) {}
 
-        public function retrieveByCredentials(array $credentials) {}
+        /** @param array<string, mixed> $credentials */
+        public function retrieveByCredentials(array $credentials)
+        {
+            return null;
+        }
 
+        /** @param array<string, mixed> $credentials */
         public function validateCredentials(Authenticatable $user, array $credentials)
         {
             return false;
         }
 
+        /** @param array<string, mixed> $credentials */
         public function rehashPasswordIfRequired(Authenticatable $user, array $credentials, bool $force = false) {}
     });
     config(['auth.providers.users' => ['driver' => 'tableless']]);
@@ -376,6 +401,7 @@ it('leaves an EloquentUserProvider subclass that resolves its own identifier alo
     User::factory()->create(['email' => 'ada@example.test']);
     Auth::provider('virtual-identifier', fn ($app, array $config) => new class($app['hash'], User::class) extends EloquentUserProvider
     {
+        /** @param array<string, mixed> $credentials */
         public function retrieveByCredentials(array $credentials)
         {
             return User::query()->where('email', 'like', ($credentials['login'] ?? '').'@%')->first();
@@ -426,21 +452,25 @@ it('still answers 422 when the hasher itself refuses to hash', function () {
     // single-request account oracle, reached without a NUL byte.
     Hash::extend('refuses', fn () => new class implements Hasher
     {
+        /** @return array<string, mixed> */
         public function info($hashedValue): array
         {
             return [];
         }
 
+        /** @param array<string, mixed> $options */
         public function make(#[SensitiveParameter] $value, array $options = []): string
         {
             throw new RuntimeException('this hasher will not hash that');
         }
 
+        /** @param array<string, mixed> $options */
         public function check(#[SensitiveParameter] $value, $hashedValue, array $options = []): bool
         {
             return false;
         }
 
+        /** @param array<string, mixed> $options */
         public function needsRehash($hashedValue, array $options = []): bool
         {
             return false;
@@ -488,6 +518,7 @@ it('spends the same wall-clock budget on every shape of failed attempt, not just
     $budgets = [];
     app()->instance(Timebox::class, new class($budgets) extends Timebox
     {
+        /** @param list<int> $seen */
         public function __construct(public array &$seen) {}
 
         public function call(callable $callback, int $microseconds)
@@ -522,6 +553,7 @@ it('keeps a real sign-in budget when the config key is missing entirely', functi
     $budgets = [];
     app()->instance(Timebox::class, new class($budgets) extends Timebox
     {
+        /** @param list<int> $seen */
         public function __construct(public array &$seen) {}
 
         public function call(callable $callback, int $microseconds)
@@ -582,6 +614,40 @@ it('rehashes a weaker stored password once the user signs in with it', function 
     $this->postJson('/auth/login', ['email' => $user->email, 'password' => 'password'])->assertOk();
 
     expect(password_get_info($user->refresh()->password)['options']['cost'])->toBe(5);
+
+    // Keep Laravel's algorithm check enabled while upgrading only this guard.
+    $legacy = $user->password;
+    config(['hashing.driver' => 'argon2id', 'hashing.argon.verify' => true]);
+    $credentials = ['email' => $user->email, 'password' => 'password'];
+    $this->postJson('/auth/login', $credentials)->assertStatus(422);
+    // Older published configurations have no migration setting.
+    config(['lukk' => array_diff_key((array) config('lukk'), ['migrate_bcrypt' => true])]);
+    expect(LegacyBcrypt::check('password', $user))->toBeNull();
+    config(['lukk.migrate_bcrypt' => true]);
+    $this->postJson('/auth/login', ['password' => 'wrong'] + $credentials)->assertStatus(422);
+    expect($user->refresh()->password)->toBe($legacy);
+    $this->postJson('/auth/login', $credentials)->assertOk();
+    $upgraded = $user->refresh()->password;
+    expect(password_get_info($upgraded)['algoName'])->toBe('argon2id')
+        ->and(Hash::check('password', $upgraded))->toBeTrue()
+        ->and(fn () => Hash::check('password', $legacy))->toThrow(RuntimeException::class);
+    $this->postJson('/auth/login', $credentials)->assertOk();
+
+    // Imported hashes must be canonical, bounded and verified in full.
+    $code = str_repeat('é', 36);
+    $codeHash = password_hash($code, PASSWORD_BCRYPT, ['cost' => 4]);
+    expect(LegacyBcrypt::check('password', '$2a$'.substr($legacy, 4)))->toBeTrue()
+        ->and(LegacyBcrypt::check('password', '$2x$'.substr($legacy, 4)))->toBeFalse()
+        ->and(LegacyBcrypt::check('password', '$2y$17$'.substr($legacy, 7)))->toBeFalse()
+        ->and(LegacyBcrypt::check("password\0suffix", $legacy))->toBeFalse()
+        ->and(LegacyBcrypt::check($code, $codeHash))->toBeTrue()
+        ->and(LegacyBcrypt::check($code.'x', $codeHash))->toBeFalse()
+        ->and(LegacyBcrypt::check('password', new User))->toBeNull();
+
+    // An application can register a custom implementation under the same driver name.
+    Hash::extend('argon2id', fn () => new class extends Argon2IdHasher {});
+    app('hash')->forgetDrivers();
+    expect(LegacyBcrypt::check('password', $legacy))->toBeNull();
 });
 
 it('leaves the hash alone under a provider that checks passwords its own way', function () {
@@ -590,6 +656,7 @@ it('leaves the hash alone under a provider that checks passwords its own way', f
     // replaced with an unpeppered one, and every later sign-in of that account failed.
     Auth::provider('peppered', fn ($app, array $config) => new class($app['hash'], $config['model']) extends EloquentUserProvider
     {
+        /** @param array<string, mixed> $credentials */
         public function validateCredentials(Authenticatable $user, array $credentials)
         {
             return Hash::check($credentials['password'].'-pepper', $user->getAuthPassword());
@@ -605,6 +672,10 @@ it('leaves the hash alone under a provider that checks passwords its own way', f
     $this->postJson('/auth/login', ['email' => $user->email, 'password' => 'password'])->assertOk();
 
     expect($user->refresh()->password)->toBe($stored);
+
+    // A provider with its own checks must still have the final word during migration.
+    config(['hashing.driver' => 'argon2id', 'lukk.migrate_bcrypt' => true]);
+    $this->postJson('/auth/login', ['email' => $user->email, 'password' => 'password-pepper'])->assertStatus(422);
 });
 
 it('leaves the hash alone when the stock provider checks with a hasher of its own', function () {
@@ -613,11 +684,13 @@ it('leaves the hash alone when the stock provider checks with a hasher of its ow
     // with one it could not — the next sign-in failed.
     $peppered = new class(['rounds' => 4]) extends BcryptHasher
     {
+        /** @param array<string, mixed> $options */
         public function make($value, array $options = []): string
         {
             return parent::make($value.'-pepper', $options);
         }
 
+        /** @param array<string, mixed> $options */
         public function check($value, $hashedValue, array $options = []): bool
         {
             return parent::check($value.'-pepper', $hashedValue, $options);
@@ -653,6 +726,7 @@ it('does not hold a successful sign-in for the rest of the box', function () {
     $returnedEarly = [];
     app()->instance(Timebox::class, new class($returnedEarly) extends Timebox
     {
+        /** @param list<bool> $early */
         public function __construct(public array &$early) {}
 
         public function call(callable $callback, int $microseconds)
@@ -705,6 +779,7 @@ it('uses the configured sign-in budget, not the fallback', function () {
     $budgets = [];
     app()->instance(Timebox::class, new class($budgets) extends Timebox
     {
+        /** @param list<int> $seen */
         public function __construct(public array &$seen) {}
 
         public function call(callable $callback, int $microseconds)
@@ -795,16 +870,19 @@ function resetLandsDuringCheck(User $user, string $newPassword): void
     {
         public function __construct(private readonly Hasher $inner, private readonly int $id, private readonly string $next, private bool &$fired) {}
 
+        /** @return array<string, mixed> */
         public function info($hashedValue): array
         {
             return $this->inner->info($hashedValue);
         }
 
+        /** @param array<string, mixed> $options */
         public function make(#[SensitiveParameter] $value, array $options = []): string
         {
             return $this->inner->make($value, $options);
         }
 
+        /** @param array<string, mixed> $options */
         public function check(#[SensitiveParameter] $value, $hashedValue, array $options = []): bool
         {
             $ok = $this->inner->check($value, $hashedValue, $options);
@@ -816,6 +894,7 @@ function resetLandsDuringCheck(User $user, string $newPassword): void
             return $ok;
         }
 
+        /** @param array<string, mixed> $options */
         public function needsRehash($hashedValue, array $options = []): bool
         {
             return $this->inner->needsRehash($hashedValue, $options);
@@ -991,19 +1070,26 @@ it('hands back a user whose upgraded password is not left dirty', function () {
         ->and($user->isDirty('password'))->toBeFalse();
 });
 
-/** A hasher wrapping the real one, with chosen methods throwing — for the paths that must not 500. */
+/**
+ * A hasher wrapping the real one, with chosen methods throwing — for the paths that must not 500.
+ *
+ * @param  list<string>  $throws
+ */
 function throwingHasher(array $throws): void
 {
     $inner = app('hash')->driver();
     app('hash')->extend('throwing', fn () => new class($inner, $throws) implements Hasher
     {
+        /** @param list<string> $throws */
         public function __construct(private readonly Hasher $inner, private readonly array $throws) {}
 
+        /** @return array<string, mixed> */
         public function info($hashedValue): array
         {
             return $this->inner->info($hashedValue);
         }
 
+        /** @param array<string, mixed> $options */
         public function make(#[SensitiveParameter] $value, array $options = []): string
         {
             in_array('make', $this->throws, true) && throw new RuntimeException('make failed');
@@ -1011,11 +1097,13 @@ function throwingHasher(array $throws): void
             return $this->inner->make($value, $options);
         }
 
+        /** @param array<string, mixed> $options */
         public function check(#[SensitiveParameter] $value, $hashedValue, array $options = []): bool
         {
             return $this->inner->check($value, $hashedValue, $options);
         }
 
+        /** @param array<string, mixed> $options */
         public function needsRehash($hashedValue, array $options = []): bool
         {
             in_array('needsRehash', $this->throws, true) && throw new RuntimeException('needsRehash failed');
@@ -1063,6 +1151,11 @@ it('refuses a password bcrypt would verify only in part', function () {
 
     $this->postJson('/auth/login', ['email' => 'long@y.com', 'password' => $prefix.'-anything-else'])->assertStatus(422);
     $this->postJson('/auth/login', ['email' => 'long@y.com', 'password' => $prefix.'-original'])->assertStatus(422);
+
+    config(['hashing.driver' => 'argon2id', 'lukk.migrate_bcrypt' => true]);
+    $this->postJson('/auth/login', ['email' => 'long@y.com', 'password' => $prefix.'-original'])->assertStatus(422)
+        ->assertJsonValidationErrors('email');
+    expect(password_get_info($user->refresh()->password)['algoName'])->toBe('bcrypt');
 });
 
 it('still signs in a password of exactly 72 bytes under bcrypt', function () {
@@ -1114,6 +1207,9 @@ it('refuses an identifier that is not valid UTF-8 before it reaches the database
         ->assertStatus(422)->assertJsonValidationErrors('email');
 
     expect(collect(DB::getQueryLog())->filter(fn ($q) => str_contains($q['query'], 'users')))->toBeEmpty();
+
+    // The invisible-character rule also rejects malformed UTF-8 on newer Laravel releases.
+    expect(failedRulesFor((new LoginRequest)->rules(), ['email' => "\xFF@x.com"], 'email'))->toHaveKey('Regex');
 });
 
 it('signs in with a password that is not valid UTF-8, as registration and reset accept one', function () {

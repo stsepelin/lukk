@@ -20,10 +20,15 @@ class UserVerifyingAuthenticator extends Authenticator
 {
     public bool $verifies = true;
 
-    /** @param  array<string, mixed>  $extra */
+    /**
+     * @param  array<string, mixed>  $extra
+     * @param  string|list<string>|null  $credentialIds
+     * @return array{id: string, rawId: string, response: array<string, string>, type: string}
+     */
     public function getAssertion(string $rpId, string|array|null $credentialIds, string $challenge, ?string $origin = null, array $extra = []): array
     {
         $credential = $this->getCredential($rpId, $credentialIds);
+        assert($credential instanceof Credential);
 
         $clientDataJson = json_encode([
             'type' => 'webauthn.get',
@@ -42,8 +47,11 @@ class UserVerifyingAuthenticator extends Authenticator
         $credential->incrementSignCount();
         $this->repository->save($credential);
 
+        $id = static::base64Normal2Url($credential->getId());
+        assert(is_string($id));
+
         return [
-            'id' => static::base64Normal2Url($credential->getId()),
+            'id' => $id,
             'rawId' => $credential->getId(),
             'response' => [
                 'authenticatorData' => base64_encode($authenticatorData),

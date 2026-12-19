@@ -7,13 +7,9 @@ parameters:
         - src
         - tests
     stubFiles:
+        - phpstan/FirebaseJwt.stub
         - phpstan/TestCall.stub
     ignoreErrors:
-        # `$this->app->make(Kernel::class)` is the CONTRACT `Illuminate\Contracts\Http\Kernel`,
-        # which does not declare these methods — a consumer's own kernel implementing only the
-        # contract genuinely lacks them, so the runtime guard is real. PHPStan narrows to the
-        # concrete Testbench kernel because that is what the analysed context binds, and then calls
-        # the check redundant. An analysis artefact, not dead code.
         # Both sites probe for a method the CONTRACT does not declare — `Illuminate\Contracts\Http\Kernel`
         # has no `addToMiddlewarePriorityBefore`, and a container need not be `Foundation\Application`
         # with `runningUnitTests`. A consumer supplying either genuinely lacks them, so the runtime
