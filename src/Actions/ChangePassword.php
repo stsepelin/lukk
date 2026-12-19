@@ -4,13 +4,10 @@ declare(strict_types=1);
 
 namespace Lukk\Actions;
 
-use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Contracts\Auth\Authenticatable;
-use Illuminate\Contracts\Auth\CanResetPassword;
 use Illuminate\Contracts\Auth\UserProvider;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\ValidationException;
 use Lukk\Actions\Concerns\CountsLockoutAttempts;
 use Lukk\Actions\Concerns\ReadsPasswordBroker;
@@ -19,6 +16,7 @@ use Lukk\Auth\LoginRateLimiter;
 use Lukk\Contracts\LockoutRepository;
 use Lukk\Events\PasswordChanged;
 use Lukk\Lukk;
+use Lukk\Support\CredentialWarning;
 use Lukk\Support\HashablePassword;
 
 /**
@@ -199,20 +197,15 @@ class ChangePassword
      * owner change the password and then undo it with the older link: the change answered
      * "password-changed" and the account was one click from a password the owner did not choose.
      *
-     * Best effort, and never a reason to fail a change that has already been written: only where the
-     * broker's table exists (a cache-backed broker has none to sweep, and its token simply expires), and
-     * a failure is reported, not thrown.
+     * The password is already stored. Emit a warning if cleanup fails without attaching a
+     * broker exception, which may include the account address and database bindings.
      */
     private function forgetPendingReset(Authenticatable $user): void
     {
         try {
-            if ($user instanceof CanResetPassword && $this->resetTableExists()) {
-                /** @var PasswordBroker $broker */
-                $broker = Password::broker($this->passwordBroker);
-                $broker->deleteToken($user);
-            }
-        } catch (\Throwable $e) {
-            report($e);
+            $this->deletePendingReset($user);
+        } catch (\Throwable) {
+            CredentialWarning::ResetCleanup->log();
         }
     }
 

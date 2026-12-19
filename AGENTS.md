@@ -23,7 +23,7 @@ lukk is minimal-dependency JWT auth for **first-party** apps (you own the client
 - Rebind the response contracts (`LoginResponse`, `RefreshResponse`, `LogoutResponse`, `TwoFactorChallengeResponse`) to reshape bodies — but the default shape is what [lukk-js clients](https://stsepelin.github.io/lukk-js/) consume, so keep them in sync.
 - `Lukk::useRefreshTokenModel(...)`, and contract rebinds for storage / issuer / verifier / denylist.
 
-**Registration is app-owned** — lukk has no register endpoint. Create the user yourself, then `$user->startSession()` returns a `TokenPair` (the plaintext refresh token is shown once).
+**Registration is opt-in.** Set `lukk.features.registration` to enable `POST /auth/register` under the default route prefix. Use `Lukk::registerUsing()` for custom account creation. Applications that own the entire flow can call `$user->startSession()` to issue a `TokenPair`.
 
 **Operational must-dos:**
 - Keep `grace_seconds > 0` (default 30s) — a zero grace window turns any concurrent refresh into a full-family revocation.

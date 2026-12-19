@@ -20,7 +20,21 @@ but the default is safe.
 
 ---
 
-## Upgrading to the next release from 0.7.x
+## Upgrading to 0.8.0 from 0.7.x
+
+### Credential diagnostics and reset brokers
+
+**Medium** for deployments that alert on exception reports or use a cache password broker. No migration is required.
+
+Monitor these Laravel warnings instead of relying on exception reports for the corresponding failures.
+
+- `lukk: login password upgrade failed.` A correct login succeeds and the next login retries the upgrade. Check database write availability and hash settings.
+- `lukk: password changed but pending reset cleanup failed.` The new password is stored. Investigate the broker and reconcile any outstanding links in the affected reset store.
+- `lukk: failed to revoke an unclaimed session.` The request is denied. Check the denylist and the issuer's token store for incomplete revocations.
+
+Review access to historical logs and exception collectors. Failed upgrade queries could include both password hashes. Database binding masking alone can leave values on exception objects.
+
+Laravel cache brokers use an email-derived key. Use separate cache stores or namespaces for independent account populations. Pending links are invalidated even if reset routes are disabled. A cache deletion cannot roll back with SQL. If account disposal fails after deletion, request a new link. For a cache broker, `password_reset` remains `null` in the export because the broker provides no timestamp accessor. Check cache retention and any separately held metadata when handling data access requests.
 
 ### Migrating from bcrypt to Argon2id
 
@@ -32,6 +46,8 @@ but the default is safe.
 4. Retire the migration flag after all remaining legacy passwords have been upgraded or reset and all legacy recovery codes have been spent or securely replaced. A switch back to strict bcrypt alone would lock out accounts already upgraded.
 
 ### Signing key generation
+
+**High impact for BFF deployments switching to ML-DSA.** Upgrade every Nuxt instance to `lukk-nuxt` 0.13.0 with `lukk-core` 0.13.0 before changing the signing algorithm. Version 0.12.0 reads only single-cookie sessions. Check the combined headers during step-up, including the confirmation proof. Keep the existing algorithm during rolling upgrades and plan for outstanding tokens and challenges before cutover.
 
 **Opt-in ML-DSA.** On PHP 8.5+ with OpenSSL 3.5+ and an enabled provider, `lukk:keygen --algorithm=ML-DSA-44` generates an interoperable seed-only PKCS #8 key. ML-DSA-65 and ML-DSA-87 are also supported. Check the [rollout guide](https://stsepelin.github.io/lukk-docs/security#ml-dsa) before switching. Update the Nuxt BFF and any independent verifiers first.
 

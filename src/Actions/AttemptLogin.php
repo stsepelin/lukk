@@ -22,6 +22,7 @@ use Lukk\Contracts\LockoutRepository;
 use Lukk\Contracts\ReservesLockoutBatch;
 use Lukk\Exceptions\RetryableValidationException;
 use Lukk\Lukk;
+use Lukk\Support\CredentialWarning;
 use Lukk\Support\HashablePassword;
 use RuntimeException;
 
@@ -253,9 +254,10 @@ class AttemptLogin
         if (config('hashing.rehash_on_login', true)) {
             try {
                 $this->rehash($user, $verified);
-            } catch (\Throwable $e) {
-                // A failed upgrade must not fail a correct sign-in; the next one tries again.
-                report($e);
+            } catch (\Throwable) {
+                // The conditional update binds both password hashes. Even a masked QueryException
+                // retains its bindings in log context. Retry on the next successful sign-in.
+                CredentialWarning::PasswordUpgrade->log();
             }
         }
 

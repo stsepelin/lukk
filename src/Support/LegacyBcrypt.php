@@ -13,7 +13,7 @@ use Illuminate\Hashing\HashManager;
 use Lukk\Lukk;
 
 /** A guard's temporary read path during migration to Laravel's Argon2id driver. */
-final class LegacyBcrypt
+class LegacyBcrypt
 {
     /**
      * Null delegates to the original verifier. False is a final refusal.
