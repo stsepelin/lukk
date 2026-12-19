@@ -8,7 +8,9 @@ it('runs every directory of tests', function () {
     // green, with nothing in it executed — so every directory under tests/ that holds a test must be on it.
     $root = dirname(__DIR__);
     $listed = [];
-    foreach (simplexml_load_file(dirname($root).'/phpunit.xml.dist')->testsuites->testsuite->directory as $directory) {
+    $xml = simplexml_load_file(dirname($root).'/phpunit.xml.dist');
+    assert($xml !== false);
+    foreach ($xml->testsuites->testsuite->directory as $directory) {
         $listed[] = (string) $directory;
     }
 

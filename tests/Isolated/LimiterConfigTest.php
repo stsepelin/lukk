@@ -14,7 +14,7 @@ uses(LimiterConfigTestCase::class)->group('multi-guard');
 /** @return array<int, Limit> */
 function limitsOf(string $name, ?Request $request = null): array
 {
-    $limits = app(RateLimiter::class)->limiter($name)($request ?? visitor());
+    $limits = notNull(app(RateLimiter::class)->limiter($name))($request ?? visitor());
 
     return is_array($limits) ? $limits : [$limits];
 }

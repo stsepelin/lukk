@@ -57,7 +57,7 @@ it('announces a second factor once it is confirmed, not when it is merely enroll
     $this->withToken($token)->withHeaders($headers)->postJson('/auth/two-factor/confirm', ['code' => '000000'])->assertStatus(422);
     Event::assertNotDispatched(TwoFactorAuthenticationConfirmed::class);
 
-    $code = app(Google2FA::class)->getCurrentOtp($user->refresh()->twoFactorSecret());
+    $code = app(Google2FA::class)->getCurrentOtp(notNull($user->refresh()->twoFactorSecret()));
     $this->withToken($token)->withHeaders($headers)->postJson('/auth/two-factor/confirm', ['code' => $code])->assertNoContent();
 
     Event::assertDispatchedTimes(TwoFactorAuthenticationConfirmed::class, 1);

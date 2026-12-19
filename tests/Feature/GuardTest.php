@@ -27,7 +27,7 @@ use Lukk\Tests\Fixtures\User;
 use Lukk\Tests\Fixtures\UuidUser;
 
 beforeEach(function () {
-    Route::middleware('auth:api')->get('/_protected', fn (Request $r) => ['id' => $r->user()->getAuthIdentifier()]);
+    Route::middleware('auth:api')->get('/_protected', fn (Request $r) => ['id' => notNull($r->user())->getAuthIdentifier()]);
 });
 
 it('authenticates a request carrying a valid bearer token', function () {
@@ -118,14 +118,14 @@ it('resolves an integer subject, as a string or — from a rebound verifier — 
     {
         public function __construct(private mixed $sub) {}
 
-        public function verify(string $token): ?object
+        public function verify(string $token): object
         {
             return (object) ['sub' => $this->sub, 'jti' => 'j', 'exp' => time() + 60];
         }
     };
 
     foreach ([(string) $user->id, $user->id] as $sub) {
-        $guard = new JwtGuard($verifierFor($sub), app('auth')->createUserProvider('users'));
+        $guard = new JwtGuard($verifierFor($sub), notNull(app('auth')->createUserProvider('users')));
 
         expect($guard(Request::create('/', server: ['HTTP_AUTHORIZATION' => 'Bearer x']))?->getKey())->toBe($user->id);
     }
@@ -179,7 +179,7 @@ function guardFor(UserProvider $users, mixed $sub = '42'): ?Authenticatable
     {
         public function __construct(private mixed $sub) {}
 
-        public function verify(string $token): ?object
+        public function verify(string $token): object
         {
             return (object) ['sub' => $this->sub, 'jti' => 'j', 'exp' => time() + 60];
         }
@@ -191,6 +191,7 @@ function guardFor(UserProvider $users, mixed $sub = '42'): ?Authenticatable
 it('refuses a subject carrying a NUL, whatever the provider', function () {
     // pdo_pgsql passes a bound string as a C string, so `alice\0x` looked up `alice` — another account.
     $users = Mockery::mock(UserProvider::class);
+    assert($users instanceof UserProvider);
     $users->shouldNotReceive('retrieveById');
 
     expect(guardFor($users, "alice\0x"))->toBeNull()
@@ -213,7 +214,11 @@ it('refuses a subject that is neither a string nor an integer for an Eloquent pr
     'a boolean' => [true],
 ]);
 
-/** Counts the lookups the guard ran on the default connection. */
+/**
+ * Counts the lookups the guard ran on the default connection.
+ *
+ * @return array{mixed, int}
+ */
 function lookupsDuring(Closure $call): array
 {
     $lookups = 0;
@@ -289,6 +294,7 @@ it('leaves to the provider every shape it cannot be certain of', function (Closu
     {
         protected $table = 'users';
 
+        /** @return list<string> */
         public function uniqueIds()
         {
             return ['public_id'];
@@ -298,6 +304,7 @@ it('leaves to the provider every shape it cannot be certain of', function (Closu
     {
         protected $table = 'users';
 
+        /** @return list<string> */
         public function uniqueIds()
         {
             return ['public_id'];
@@ -323,6 +330,7 @@ it('does not interpret a failing lookup: the provider\'s error is reported', fun
     $pdo = new PDOException('SQLSTATE[22P02]: refused');
     $pdo->errorInfo = ['22P02', 7, 'refused'];
     $users = Mockery::mock(UserProvider::class);
+    assert($users instanceof UserProvider);
     $users->allows('retrieveById')->andThrow(new QueryException('testing', 'select 1', [], $pdo));
 
     expect(fn () => guardFor($users))->toThrow(QueryException::class);
@@ -332,10 +340,11 @@ it('leaves a provider that is not Eloquent to answer any subject itself', functi
     // There is no model to ask for a key type, so nothing is refused before the provider's own lookup.
     $user = User::factory()->create();
     $users = Mockery::mock(UserProvider::class);
+    assert($users instanceof UserProvider);
     $users->allows('retrieveById')->with('admin')->andReturn($user);
     $verifier = new class implements TokenVerifier
     {
-        public function verify(string $jwt): ?object
+        public function verify(string $jwt): object
         {
             return (object) ['sub' => 'admin', 'jti' => 'j', 'exp' => time() + 60];
         }

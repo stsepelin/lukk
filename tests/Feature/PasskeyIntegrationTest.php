@@ -12,6 +12,8 @@ use Lukk\Passkeys\SpomkyWebAuthnCeremony;
 use Lukk\Support\PasskeyRecord;
 use Lukk\Tests\Fixtures\User;
 use Lukk\Tests\Fixtures\UserVerifyingAuthenticator;
+use Orchestra\Testbench\TestCase;
+use Symfony\Component\HttpFoundation\Response;
 use WebauthnEmulator\Authenticator;
 use WebauthnEmulator\CredentialRepository\InMemoryRepository;
 
@@ -144,7 +146,7 @@ it('rejects responses presented to the wrong ceremony', function () {
     $attestation = toBase64Url($authenticator->getAttestation($ceremony->registrationOptions(1, 'u@e.com', $regChallenge, []), 'https://localhost'));
     $passkey = $ceremony->verifyRegistration(1, $attestation, $regChallenge);
     app(PasskeyRepository::class)->store(1, $passkey);
-    $stored = app(PasskeyRepository::class)->findByCredentialId($passkey->credentialId);
+    $stored = notNull(app(PasskeyRepository::class)->findByCredentialId($passkey->credentialId));
 
     $loginChallenge = app(PasskeyChallengeStore::class)->generate();
     $assertion = toBase64Url($authenticator->getAssertion('localhost', null, $loginChallenge, 'https://localhost'));
@@ -162,8 +164,10 @@ it('rejects responses presented to the wrong ceremony', function () {
 /**
  * Register a credential and run one login, all through the REAL library, with a user-verifying
  * emulator. Returns the login response.
+ *
+ * @return TestResponse<Response>
  */
-function realPasskeyLogin(object $test, User $user, UserVerifyingAuthenticator $authenticator, bool $verifyOnLogin): TestResponse
+function realPasskeyLogin(TestCase $test, User $user, UserVerifyingAuthenticator $authenticator, bool $verifyOnLogin): TestResponse
 {
     // Enrolling needs a step-up, which on an account with a second factor needs a multi-factor session.
     $access = mfaSession($user);
@@ -230,7 +234,11 @@ it('reports a stored credential as multi-factor only once it has shown user veri
 
     $repository = app(PasskeyRepository::class);
     $byName = collect($repository->credentialIdsFor($user->id))
-        ->mapWithKeys(fn ($id) => [$repository->findByCredentialId($id)->name => $repository->findByCredentialId($id)]);
+        ->mapWithKeys(function ($id) use ($repository) {
+            $record = notNull($repository->findByCredentialId($id));
+
+            return [$record->name => $record];
+        });
 
     expect(app(WebAuthnCeremony::class)->isMultiFactor($byName['verifying']))->toBeTrue()
         ->and(app(WebAuthnCeremony::class)->isMultiFactor($byName['presence-only']))->toBeFalse();

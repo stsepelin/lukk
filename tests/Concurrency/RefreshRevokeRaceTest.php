@@ -18,15 +18,23 @@ use Lukk\Tokens\Jwt\FirebaseTokenIssuer;
 
 uses(ConcurrencyTestCase::class)->group('concurrency');
 
+final class PendingRevoke
+{
+    public Closure $settle;
+}
+
 /**
  * Fire a statement on a SECOND connection without waiting for it, so it can block on a lock the
  * test's own transaction holds. `pg_send_query` and `MYSQLI_ASYNC` are the only ways to do that
  * from one PHP process; a second PDO handle would just deadlock the test.
  */
-function raceUpdate(string $engine, string $sql): callable
+function raceUpdate(string $engine, string $sql): Closure
 {
     if ($engine === 'pgsql') {
         $conn = pg_connect('host=127.0.0.1 port=55432 dbname=lukk user=lukk password=lukk');
+        if ($conn === false) {
+            throw new RuntimeException('Cannot open a second PostgreSQL connection.');
+        }
         pg_send_query($conn, $sql);
 
         return function () use ($conn) {
@@ -84,12 +92,11 @@ it('never leaves a live token behind when a revoke races the rotation', function
     $familyId = (string) DB::table('refresh_tokens')->value('family_id');
 
     // A holder, because PHP cannot promote a by-reference constructor property.
-    $race = new stdClass;
-    $race->settle = null;
+    $race = new PendingRevoke;
 
     app()->bind(RefreshTokenRepository::class, fn ($app) => new class($familyId, $engine, $race) extends DatabaseRefreshTokenRepository
     {
-        public function __construct(private string $familyId, private string $engine, private stdClass $race)
+        public function __construct(private string $familyId, private string $engine, private PendingRevoke $race)
         {
             parent::__construct(null);
         }
@@ -178,7 +185,7 @@ it('does not hold the refresh row lock while application code runs', function (s
     app(RotateRefreshToken::class)($pair->refreshToken);
     Lukk\Lukk::$abilitiesUsing = null;
 
-    expect($levels)->not->toBeEmpty()->each->toBe(0);
+    expect($levels)->not()->toBeEmpty()->each()->toBe(0);
 })->with([[fn () => ConcurrencyTestCase::engine()]]);
 
 it('does not hold the refresh row lock while ANY application callback runs', function (string $engine) {
@@ -207,7 +214,7 @@ it('does not hold the refresh row lock while ANY application callback runs', fun
     Lukk\Lukk::$abilitiesUsing = null;
     Lukk\Lukk::$tokenClaimsUsing = null;
 
-    expect($levels)->toHaveKeys(['abilities', 'claims'])->each->toBe(0);
+    expect($levels)->toHaveKeys(['abilities', 'claims'])->each()->toBe(0);
 })->with([[fn () => ConcurrencyTestCase::engine()]]);
 
 /**
@@ -241,10 +248,13 @@ function executedSql(Closure $callback): array
 {
     $connection = DB::connection();
     $captured = [];
-    $capturing = true;
+    $capture = new class
+    {
+        public bool $active = true;
+    };
 
-    $connection->listen(function ($query) use (&$captured, &$capturing, $connection) {
-        if ($capturing) {
+    $connection->listen(function ($query) use (&$captured, $capture, $connection) {
+        if ($capture->active) {
             $captured[] = $connection->getQueryGrammar()->substituteBindingsIntoRawSql(
                 $query->sql, $connection->prepareBindings($query->bindings),
             );
@@ -254,7 +264,7 @@ function executedSql(Closure $callback): array
     $connection->beginTransaction();
     $callback();
     $connection->rollBack();
-    $capturing = false;
+    $capture->active = false;
 
     return $captured;
 }
@@ -266,7 +276,7 @@ function executedSql(Closure $callback): array
  *
  * @param  array<int, string>  $statements
  */
-function raceStatements(string $engine, array $statements): callable
+function raceStatements(string $engine, array $statements): Closure
 {
     $blocking = 0;
     while (! str_starts_with(strtolower(ltrim($statements[$blocking])), 'update')) {
@@ -279,6 +289,9 @@ function raceStatements(string $engine, array $statements): callable
 
     if ($engine === 'pgsql') {
         $conn = pg_connect('host=127.0.0.1 port=55432 dbname=lukk user=lukk password=lukk');
+        if ($conn === false) {
+            throw new RuntimeException('Cannot open a second PostgreSQL connection.');
+        }
         foreach ($before as $sql) {
             pg_query($conn, $sql);
         }
@@ -319,12 +332,15 @@ function raceStatements(string $engine, array $statements): callable
  *
  * @param  array<int, string>  $statements
  */
-function revokeInsideTheMint(string $familyId, string $engine, array $statements, stdClass $race): void
+function revokeInsideTheMint(string $familyId, string $engine, array $statements, PendingRevoke $race): void
 {
     app()->bind(TokenIssuer::class, fn () => new class(Lukk\Lukk::guardConfig(), $familyId, $engine, $statements, $race) extends FirebaseTokenIssuer
     {
-        /** @param  array<string, mixed>  $config  @param  array<int, string>  $statements */
-        public function __construct(array $config, private string $familyId, private string $engine, private array $statements, private stdClass $race)
+        /**
+         * @param  array<string, mixed>  $config
+         * @param  array<int, string>  $statements
+         */
+        public function __construct(array $config, private string $familyId, private string $engine, private array $statements, private PendingRevoke $race)
         {
             parent::__construct($config);
         }
@@ -355,8 +371,7 @@ it('never leaves a live token behind when the revoke lands after rotation checke
     $familyId = (string) DB::table('refresh_tokens')->value('family_id');
     $revoke = emittedSql(fn () => (new DatabaseRefreshTokenRepository(null))->revokeFamily($familyId));
 
-    $race = new stdClass;
-    $race->settle = null;
+    $race = new PendingRevoke;
     revokeInsideTheMint($familyId, $engine, $revoke, $race);
 
     // Rotation already passed its denylist check, so it succeeds — the revoke has to finish the job.
@@ -382,8 +397,7 @@ it('never leaves a live token behind when a logout-all lands after rotation chec
     $revoke = executedSql(fn () => (new DatabaseRefreshTokenRepository(null))->revokeUserFamilies($user->getKey()));
     expect(DB::table('refresh_tokens')->whereNull('revoked_at')->count())->toBe(1);   // capture rolled back
 
-    $race = new stdClass;
-    $race->settle = null;
+    $race = new PendingRevoke;
     revokeInsideTheMint($familyId, $engine, ['BEGIN', ...$revoke, 'COMMIT'], $race);
 
     app(RotateRefreshToken::class)($pair->refreshToken);

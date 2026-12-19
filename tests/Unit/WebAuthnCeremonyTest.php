@@ -39,6 +39,7 @@ function spomkyB64u(mixed $value): mixed
         : (is_string($value) ? rtrim(strtr($value, '+/', '-_'), '=') : $value);
 }
 
+/** @param array<string, mixed> $overrides */
 function spomky(array $overrides = []): SpomkyWebAuthnCeremony
 {
     return new SpomkyWebAuthnCeremony([
@@ -50,7 +51,11 @@ function spomky(array $overrides = []): SpomkyWebAuthnCeremony
     ]);
 }
 
-/** Enrol one credential through the real ceremony; returns the authenticator and the stored record. */
+/**
+ * Enrol one credential through the real ceremony; returns the authenticator and the stored record.
+ *
+ * @return array{Authenticator, PasskeyRecord, array<string, mixed>, string}
+ */
 function spomkyEnrolled(SpomkyWebAuthnCeremony $ceremony): array
 {
     $authenticator = new Authenticator(new InMemoryRepository);
@@ -96,7 +101,7 @@ it('leaves the sign-count policy to lukk, reporting a regressed counter instead 
     [$authenticator, $stored] = spomkyEnrolled(spomky());
     $source = json_decode($stored->publicKey, true);
     $source['counter'] = 1000;
-    $ahead = new PasskeyRecord($stored->credentialId, 1, json_encode($source), 1000, [], null, null, null);
+    $ahead = new PasskeyRecord($stored->credentialId, 1, json_encode($source, JSON_THROW_ON_ERROR), 1000, [], null, null, null);
 
     $challenge = app(PasskeyChallengeStore::class)->generate();
     $assertion = spomkyB64u($authenticator->getAssertion('localhost', null, $challenge, 'https://localhost'));

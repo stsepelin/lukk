@@ -74,14 +74,14 @@ it('authenticates requests with a rebound TokenVerifier, not only logout', funct
 
     $this->withToken($access)->deleteJson('/auth/sessions/others')->assertSuccessful();
 
-    $this->app->bind(TokenVerifier::class, fn () => new class implements TokenVerifier
+    app()->bind(TokenVerifier::class, fn () => new class implements TokenVerifier
     {
         public function verify(#[SensitiveParameter] string $jwt): ?object
         {
             return null;
         }
     });
-    $this->app['auth']->forgetGuards();
+    app('auth')->forgetGuards();
 
     $this->withToken($access)->deleteJson('/auth/sessions/others')->assertUnauthorized();
 });
@@ -94,7 +94,7 @@ it('binds a step-up confirmation to the family a rebound TokenVerifier reports',
     $access = $user->startSession()->accessToken;
     $real = app(TokenVerifier::class);
 
-    $this->app->bind(TokenVerifier::class, fn () => new class($real) implements TokenVerifier
+    app()->bind(TokenVerifier::class, fn () => new class($real) implements TokenVerifier
     {
         public function __construct(private TokenVerifier $inner) {}
 
@@ -109,7 +109,7 @@ it('binds a step-up confirmation to the family a rebound TokenVerifier reports',
             return $claims;
         }
     });
-    $this->app['auth']->forgetGuards();
+    app('auth')->forgetGuards();
 
     $token = $this->withToken($access)->postJson('/auth/confirm-password', ['password' => 'password'])
         ->assertOk()->json('confirmation_token');

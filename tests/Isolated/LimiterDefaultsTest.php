@@ -14,7 +14,7 @@ it('falls back to each extra-guard limiter\'s own default when no limits are con
     // against a shipped 5 on these guards, which is the same degraded-config defect the default
     // guard's `$shipped` table fixed, left standing on the higher-privilege audiences multi-guard
     // exists for. (`login`/`refresh`/`claim` really do ship 30.)
-    $limits = app(RateLimiter::class)->limiter($name)(Request::create('/', 'POST', server: ['REMOTE_ADDR' => '203.0.113.9']));
+    $limits = notNull(app(RateLimiter::class)->limiter($name))(Request::create('/', 'POST', server: ['REMOTE_ADDR' => '203.0.113.9']));
     $limit = is_array($limits) ? $limits[0] : $limits;
 
     expect([$limit->maxAttempts, $limit->decaySeconds])->toBe([$max, $decay]);
@@ -35,7 +35,7 @@ it('never degrades an extra guard to a LOOSER limit than config/lukk.php ships',
 
     config(['lukk.rate_limits' => null, 'lukk.guards.admin.rate_limits' => null]);
 
-    $limits = app(RateLimiter::class)->limiter($name)(Request::create('/', 'POST', server: ['REMOTE_ADDR' => '203.0.113.9']));
+    $limits = notNull(app(RateLimiter::class)->limiter($name))(Request::create('/', 'POST', server: ['REMOTE_ADDR' => '203.0.113.9']));
     $limit = is_array($limits) ? $limits[0] : $limits;
 
     expect($limit->maxAttempts)->toBeLessThanOrEqual((int) $shipped[$key][$bound]);

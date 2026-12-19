@@ -94,7 +94,7 @@ class MutationFilter
         }
 
         $collapsed = [];
-        $render = static function () use (&$tails, &$collapsed, $raw): string {
+        $render = static function (array $collapsed) use ($tails, $raw): string {
             $parts = $raw;
 
             foreach ($tails as $class => $names) {
@@ -110,7 +110,7 @@ class MutationFilter
         $weights = array_map(static fn (array $names): int => strlen(implode('|', array_unique($names))), $tails);
         arsort($weights);
 
-        $pattern = $render();
+        $pattern = $render($collapsed);
 
         foreach (array_keys($weights) as $class) {
             if (self::usable($pattern, $budget)) {
@@ -118,7 +118,7 @@ class MutationFilter
             }
 
             $collapsed[$class] = true;
-            $pattern = $render();
+            $pattern = $render($collapsed);
         }
 
         if (! self::usable($pattern, $budget)) {

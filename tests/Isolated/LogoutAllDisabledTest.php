@@ -9,7 +9,7 @@ uses(LogoutAllDisabledTestCase::class)->group('multi-guard');
 
 function mounted(string $method, string $uri): bool
 {
-    return collect(app('router')->getRoutes())
+    return collect(app('router')->getRoutes()->getRoutes())
         ->contains(fn ($route) => $route->uri() === $uri && in_array($method, $route->methods(), true));
 }
 

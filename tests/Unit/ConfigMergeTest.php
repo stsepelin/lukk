@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Illuminate\Contracts\Foundation\CachesConfiguration;
+use Illuminate\Foundation\Application;
 use Lukk\LukkServiceProvider;
 
 // Simulates a config published before newer nested keys existed. mergeConfigFrom
@@ -50,29 +50,14 @@ it('backfills missing nested config keys from the package defaults', function ()
 // The deep merge mirrors mergeConfigFrom's own guard: when the app's config is
 // cached, nothing is merged (the cache is already the final, complete config).
 it('skips the deep merge when the application configuration is cached', function () {
-    $app = new class implements CachesConfiguration
-    {
-        public function configurationIsCached()
-        {
-            return true;
-        }
-
-        public function getCachedConfigPath()
-        {
-            return '';
-        }
-
-        public function getCachedServicesPath()
-        {
-            return '';
-        }
-    };
+    $app = Mockery::mock(Application::class);
+    $app->shouldReceive('configurationIsCached')->andReturnTrue();
+    $app->shouldNotReceive('offsetGet');
+    assert($app instanceof Application);
 
     $provider = new LukkServiceProvider($app);
     $merge = new ReflectionMethod($provider, 'mergeConfigDeep');
 
-    // If it did not return early it would access $app['config']; the fake app is
-    // not array-accessible, so that would throw and fail this test.
     $merge->invoke($provider, 'unused', 'lukk');
 
     expect($app->configurationIsCached())->toBeTrue();

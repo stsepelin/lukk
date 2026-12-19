@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /*
- * Four small patches to pest-plugin-mutate, applied to `vendor/` before a mutation run. Each closes a
+ * Local patches to pest-plugin-mutate, applied to `vendor/` before a mutation run. Each closes a
  * way the run reported a score it had not measured. Idempotent; refuses to guess — if a line it rewrites
  * is not the one it expects, it fails the job rather than run unpatched.
  *
@@ -54,7 +54,9 @@ declare(strict_types=1);
  * 3. REPORT — name the mutants that timed out, as the plugin names the ones that survived, so a timeout
  *    can be looked at instead of merely counted.
  *
- * 4. VERDICT — a child that ran NO tests has caught nothing.
+ * 4. VERDICT — a child that ran NO tests has caught nothing. Parallel worker options
+ *    belong to the parent. Passing them to a serial child makes Pest reject the command.
+ *    Also stop if the plugin cannot write the source the child is supposed to test.
  *
  *    The plugin asks only whether the child exited non-zero. "No tests found" exits non-zero too, which
  *    is how (1) went unnoticed for so long. Such a mutant is now reported as UNTESTED — it survived, as
@@ -88,6 +90,47 @@ PHP,
 return (int) ($initialTestSuiteDuration * 10 + 60); // patched by lukk: .github/scripts/patch-pest-mutate.php
 PHP,
     ],
+    'write mutant' => [
+        'file' => 'Mutation.php',
+        'from' => <<<'PHP'
+        file_put_contents($modifiedSourcePath, $modifiedSource);
+PHP,
+        'to' => <<<'PHP'
+        if (file_put_contents($modifiedSourcePath, $modifiedSource) !== strlen($modifiedSource)) {
+            throw new \RuntimeException('Could not write the mutated source file.');
+        }
+PHP,
+    ],
+    'serial arguments' => [
+        'file' => 'MutationTest.php',
+        'from' => <<<'PHP'
+        // remove coverage arguments from the original arguments
+PHP,
+        'to' => <<<'PHP'
+        // Serial children reject the parallel worker count. Patched by lukk.
+        foreach ($originalArguments as $index => $argument) {
+            if ($argument === '--processes') {
+                unset($originalArguments[$index], $originalArguments[$index + 1]);
+            } elseif (str_starts_with($argument, '--processes=')) {
+                unset($originalArguments[$index]);
+            }
+        }
+PHP,
+    ],
+    'child options' => [
+        'file' => 'MutationTest.php',
+        'from' => <<<'PHP'
+        if ($this->process->isSuccessful()
+PHP,
+        'to' => <<<'PHP'
+        $output = $this->process->getOutput().$this->process->getErrorOutput();
+        if (str_contains($output, 'Unknown option')) {
+            throw new \RuntimeException('Pest rejected an option in a mutation child. Check the test arguments.');
+        }
+
+        if ($this->process->isSuccessful()
+PHP,
+    ],
     'verdict' => [
         'file' => 'MutationTest.php',
         'from' => <<<'PHP'
@@ -97,6 +140,19 @@ PHP,
         'to' => <<<'PHP'
         if ($this->process->isSuccessful() || str_contains($this->process->getOutput(), 'No tests found')) { // patched by lukk: .github/scripts/patch-pest-mutate.php
             $this->updateResult(MutationTestResult::Untested);
+PHP,
+    ],
+    'child resources' => [
+        'file' => 'MutationTest.php',
+        'from' => <<<'PHP'
+        $this->updateResult(MutationTestResult::Tested);
+PHP,
+        'to' => <<<'PHP'
+        if ($this->process->hasBeenSignaled() || preg_match('/Allowed memory size of [0-9]+ bytes exhausted/i', $output)) {
+            throw new \RuntimeException('A mutation child was terminated or ran out of memory. No reliable verdict is available.');
+        }
+
+        $this->updateResult(MutationTestResult::Tested);
 PHP,
     ],
     'report: which results are listed' => [
@@ -154,7 +210,11 @@ foreach ($patches as $name => $patch) {
         continue;
     }
 
-    file_put_contents($file, str_replace($patch['from'], $patch['to'], $source));
+    $updated = str_replace($patch['from'], $patch['to'], $source);
+    if (file_put_contents($file, $updated) !== strlen($updated)) {
+        fwrite(STDERR, "patch-pest-mutate [{$name}]: failed to write {$file}.\n");
+        exit(1);
+    }
     echo "patch-pest-mutate [{$name}]: applied.\n";
 }
 

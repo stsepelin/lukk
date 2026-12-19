@@ -57,11 +57,14 @@
     },
     "scripts": {
         "test": "pest",
-        "test:coverage": "XDEBUG_MODE=coverage pest --coverage",
+        "test:coverage": [
+            "Composer\\Config::disableProcessTimeout",
+            ".github/scripts/run-coverage.sh"
+        ],
         "test:mutation": [
             "Composer\\Config::disableProcessTimeout",
             "@php .github/scripts/patch-pest-mutate.php @no_additional_args",
-            ".github/scripts/run-mutation.sh --everything"
+            ".github/scripts/run-mutation.sh"
         ]
     },
     "minimum-stability": "stable",

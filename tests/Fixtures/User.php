@@ -14,6 +14,7 @@ use Lukk\Concerns\HasRefreshTokens;
 use Lukk\Concerns\HasTokenAbilities;
 use Lukk\Concerns\HasTwoFactorAuthentication;
 use Lukk\Contracts\HasTokenAbilities as HasTokenAbilitiesContract;
+use Lukk\Contracts\TwoFactorAuthenticatable;
 
 /**
  * Minimal Eloquent user for guard/login tests. Carries HasRefreshTokens so the
@@ -26,7 +27,7 @@ use Lukk\Contracts\HasTokenAbilities as HasTokenAbilitiesContract;
  * @property ?Carbon $two_factor_confirmed_at
  * @property ?Carbon $email_verified_at
  */
-class User extends Authenticatable implements HasTokenAbilitiesContract, MustVerifyEmail
+class User extends Authenticatable implements HasTokenAbilitiesContract, MustVerifyEmail, TwoFactorAuthenticatable
 {
     /** @use HasFactory<Factory<static>> */
     use HasFactory;

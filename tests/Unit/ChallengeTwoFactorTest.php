@@ -44,6 +44,7 @@ it('refuses a user model with no two-factor support at all', function () {
     // A provider may return any Authenticatable; one without `hasEnabledTwoFactor` has no second
     // factor to pass, and must not be asked for one.
     $users = Mockery::mock(UserProvider::class);
+    assert($users instanceof UserProvider);
     $users->allows('retrieveById')->andReturn(new GenericUser(['id' => 1]));
     $action = new ChallengeTwoFactor($users, app(TwoFactorProvider::class));
 

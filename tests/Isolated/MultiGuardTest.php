@@ -6,6 +6,7 @@ use Firebase\JWT\JWT;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 use Lukk\Actions\RevokeAllSessions;
 use Lukk\Contracts\Denylist;
 use Lukk\Lukk;
@@ -282,7 +283,7 @@ it('gives each guard its own refresh cookie, so one login cannot destroy the oth
     forget();
     $admin = $this->postJson('/admin/auth/login', ['email' => 'root@corp.com', 'password' => 'password'])->assertOk();
 
-    $name = fn ($response) => collect($response->headers->getCookies())->firstOrFail()->getName();
+    $name = fn (TestResponse $response) => collect($response->headers->getCookies())->firstOrFail()->getName();
 
     expect($name($users))->toBe('__Host-refresh')
         ->and($name($admin))->toBe('__Host-refresh-admin')

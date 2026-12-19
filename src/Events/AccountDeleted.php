@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Lukk\Events;
 
+use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
 use Illuminate\Foundation\Events\Dispatchable;
 
 /**
@@ -17,7 +18,7 @@ use Illuminate\Foundation\Events\Dispatchable;
  * open — telling a downstream processor to erase its copy, writing an audit record, sending the
  * confirmation an operator will be asked for when the subject queries the erasure later.
  */
-class AccountDeleted
+class AccountDeleted implements ShouldDispatchAfterCommit
 {
     use Dispatchable;
 

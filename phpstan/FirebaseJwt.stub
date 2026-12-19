@@ -1,0 +1,11 @@
+<?php
+
+namespace Firebase\JWT;
+
+class JWT
+{
+    // OpenSSL accepts an integer algorithm as well as a digest name.
+    // Pure ML-DSA uses 0. Firebase forwards this argument unchanged.
+    /** @var array<string, array{string, string|int}> */
+    public static $supported_algs;
+}

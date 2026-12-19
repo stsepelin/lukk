@@ -37,7 +37,7 @@ it('never asks the schema a question while holding the rotation row lock', funct
     $all = $instances->getValue(app());
     $cleared = 0;
     foreach (array_keys($all) as $abstract) {
-        if (str_starts_with((string) $abstract, 'lukk.schema.amr.')) {
+        if (is_string($abstract) && str_starts_with($abstract, 'lukk.schema.amr.')) {
             app()->forgetInstance($abstract);
             $cleared++;
         }
@@ -140,6 +140,7 @@ it('answers per table as well as per connection, with keys that cannot run toget
     refreshTokensTable('testingx', 'refresh_tokens', amr: true);
 
     // Warm the memo on a schema that HAS the column.
+    assert(class_exists($warm));
     Lukk\Lukk::useRefreshTokenModel($warm);
     (new DatabaseRefreshTokenRepository)->persist(1, (string) Str::uuid(), null, str_repeat('a', 64), time() + 600, null, '["pwd"]');
 

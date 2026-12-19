@@ -27,7 +27,7 @@ it('never spends a code twice through a model loaded before the first spend', fu
     // Two requests each hold the user; the second one's copy still lists the code the first spent.
     $user = User::factory()->create();
     [$code] = $user->generateRecoveryCodes(2);
-    $stale = User::query()->findOrFail($user->getKey());
+    $stale = User::query()->whereKey($user->getKey())->firstOrFail();
 
     expect($user->useRecoveryCode($code))->toBeTrue()
         ->and($stale->useRecoveryCode($code))->toBeFalse();
@@ -80,7 +80,8 @@ it('locks the user row inside the transaction before reading the codes', functio
 
         protected function compileLock(Builder $query, $value)
         {
-            $this->locks[] = [(string) $query->from, $value, $query->getConnection()->transactionLevel()];
+            assert(is_string($query->from));
+            $this->locks[] = [$query->from, $value, $query->getConnection()->transactionLevel()];
 
             return '';
         }
@@ -107,18 +108,22 @@ it('derives no hash while holding the lock on the user row', function () {
     $inner = app('hash')->driver();
     Hash::swap(new class($inner, $levels) implements Hasher
     {
+        /** @param list<int> $levels */
         public function __construct(private readonly Hasher $inner, private array &$levels) {}
 
+        /** @return array<string, mixed> */
         public function info($hashedValue): array
         {
             return $this->inner->info($hashedValue);
         }
 
+        /** @param array<string, mixed> $options */
         public function make(#[SensitiveParameter] $value, array $options = []): string
         {
             return $this->inner->make($value, $options);
         }
 
+        /** @param array<string, mixed> $options */
         public function check(#[SensitiveParameter] $value, $hashedValue, array $options = []): bool
         {
             $this->levels[] = DB::transactionLevel();
@@ -126,6 +131,7 @@ it('derives no hash while holding the lock on the user row', function () {
             return $this->inner->check($value, $hashedValue, $options);
         }
 
+        /** @param array<string, mixed> $options */
         public function needsRehash($hashedValue, array $options = []): bool
         {
             return $this->inner->needsRehash($hashedValue, $options);

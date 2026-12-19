@@ -53,11 +53,9 @@ class HashablePassword
     /**
      * A password as it is HASHED: Unicode-normalized to NFKC.
      *
-     * NIST SP 800-63B-4 §3.1.1.2: a verifier accepting Unicode "SHOULD apply the normalization process
-     * for stabilized strings using either the NFKC or NFKD normalization". The same text reaches a server
-     * as different bytes depending on the keyboard and the platform — `é` as one code point or as `e` plus
-     * a combining accent, a full-width digit from an IME — and hashed as typed, a password set on one
-     * device was "incorrect" on another.
+     * NIST SP 800-63B-4 §3.1.1.2 recommends NFC. Lukk keeps NFKC across both backends
+     * for compatibility with existing hashes, including passwords entered with full-width
+     * digits. Continue to verify the original spelling first for older unnormalized hashes.
      *
      * Bytes that are not valid UTF-8 have no normal form and are hashed as they are; so is everything
      * where PHP has no `Normalizer` (neither `ext-intl` nor Symfony's polyfill, which a Laravel
@@ -99,7 +97,8 @@ class HashablePassword
     {
         foreach (self::spellings((string) ($credentials['password'] ?? '')) as $spelling) {
             try {
-                if ($users->validateCredentials($user, ['password' => $spelling] + $credentials)) {
+                if (LegacyBcrypt::check($spelling, $user, $users)
+                    ?? $users->validateCredentials($user, ['password' => $spelling] + $credentials)) {
                     return $spelling;
                 }
             } catch (\Throwable) {

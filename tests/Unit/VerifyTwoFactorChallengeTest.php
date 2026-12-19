@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Auth\UserProvider;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -20,7 +21,11 @@ uses()->group('two-factor');
 
 beforeEach(fn () => $this->freezeSecond());
 
-/** A confirmed-2FA user and its plaintext secret; one recovery code, `RECOVERY-1`. */
+/**
+ * A confirmed-2FA user and its plaintext secret; one recovery code, `RECOVERY-1`.
+ *
+ * @return array{User, string}
+ */
 function v2faUser(): array
 {
     $user = User::factory()->create();
@@ -234,11 +239,11 @@ it('counts a guess BEFORE checking it, so concurrent guesses cannot outrun the b
     $challenge = v2faChallenge($user);
     $verified = 0;
 
-    $reentrant = new class(app('auth')->createUserProvider('users'), app(TwoFactorProvider::class), $verified) extends ChallengeTwoFactor
+    $reentrant = new class(notNull(app('auth')->createUserProvider('users')), app(TwoFactorProvider::class), $verified) extends ChallengeTwoFactor
     {
         public ?Closure $next = null;
 
-        public function __construct($users, $totp, private int &$verified)
+        public function __construct(UserProvider $users, TwoFactorProvider $totp, private int &$verified)
         {
             parent::__construct($users, $totp);
         }
@@ -249,7 +254,7 @@ it('counts a guess BEFORE checking it, so concurrent guesses cannot outrun the b
 
             if ($this->verified < 6) {
                 try {
-                    ($this->next)();
+                    notNull($this->next)();
                 } catch (ValidationException) {
                     // That request's own answer; this one carries on.
                 }

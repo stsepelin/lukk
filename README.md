@@ -32,7 +32,7 @@ The single runtime dependency is [`firebase/php-jwt`](https://github.com/firebas
 | **Access token** | HS256 JWT, 15 min. Claims `iss/aud/sub/fid/jti/iat/nbf/exp`, header `typ=at+jwt`. Verified every request: alg pinned, `iss`/`aud` asserted, denylist checked by `jti` and `fid`. |
 | **Refresh token** | Opaque 256-bit secret, 30 days. Returned once; stored only as `sha256`. Rotated on every refresh; reuse after the grace window revokes the whole family. |
 
-HS256 is correct while this app is its own sole verifier. RS256/ES256 + a JWKS endpoint + `kid` key rotation are built in (behind the same contracts) for when an independent service must verify tokens — flip `LUKK_ALGORITHM` and run `php artisan lukk:keygen`. See [Architecture & Security](https://stsepelin.github.io/lukk-docs/architecture).
+HS256 is correct while this app is its own sole verifier. RS256, ES256, ES384 or [ML-DSA](UPGRADE.md#signing-key-generation) + a JWKS endpoint + `kid` key rotation are built in (behind the same contracts) for when an independent service must verify tokens — flip `LUKK_ALGORITHM` and run `php artisan lukk:keygen`. See [Architecture & Security](https://stsepelin.github.io/lukk-docs/architecture).
 
 ## Requirements
 
@@ -75,12 +75,33 @@ lukk (the Laravel package) and [lukk-js](https://github.com/stsepelin/lukk-js) (
 
 **For AI assistants:** the docs are exposed as [`/llms.txt`](https://stsepelin.github.io/lukk-docs/llms.txt) + [`/llms-full.txt`](https://stsepelin.github.io/lukk-docs/llms-full.txt) ([llms.txt](https://llmstxt.org) convention), and [`AGENTS.md`](AGENTS.md) has integration + contribution rules.
 
+## Password hashing
+
+For new installations, prefer Laravel's [Argon2id driver](https://laravel.com/docs/13.x/hashing) on a PHP build that lists `argon2id` in `password_algos()`. Start with these settings and benchmark concurrent logins and recovery-code checks under your worker memory budget.
+
+```dotenv
+HASH_DRIVER=argon2id
+HASH_VERIFY=true
+ARGON_MEMORY=65536
+ARGON_TIME=4
+ARGON_THREADS=1
+```
+
+Laravel owns the application-wide hashing settings. Lukk keeps the host's configured driver. Existing bcrypt installations should follow the [migration guide](UPGRADE.md#migrating-from-bcrypt-to-argon2id) before changing drivers.
+
 ## Testing
 
 ```bash
 composer install
 vendor/bin/pest
+composer test:coverage -- --min=100
+composer test:mutation -- --path=src/Tokens/Jwt/MlDsa.php,src/Console/GenerateKeysCommand.php tests/Feature/Console/GenerateKeysTest.php
+composer test:mutation -- --everything
 ```
+
+Coverage and mutation testing use the CLI's PCOV or Xdebug. For an isolated installation, put a `90-xdebug.ini` containing `zend_extension="/absolute/path/to/xdebug.so"` and `xdebug.mode=off` on separate lines under `${XDG_DATA_HOME:-$HOME/.local/share}/lukk/coverage/8.6-nts/`. Match the directory to your PHP major, minor and thread safety (`nts` or `zts`). Only the two Composer scripts add this directory and enable coverage. Build the extension with the matching `phpize` and `php-config`.
+
+Use PHP 8.5+ with OpenSSL 3.5+ to exercise ML-DSA. Run `bash .github/scripts/check-ml-dsa.sh` to verify the local provider. For focused mutations, select files with `--path` because Pest's class filter skips enums and route manifests. The full command checks covered code with a 100% minimum and rejects timeouts or worker resource failures. For this run only, it raises worker memory limits below 512 MB to 512 MB so ParaTest can write its coverage reports. CI runs database concurrency tests separately.
 
 ## Acknowledgements
 

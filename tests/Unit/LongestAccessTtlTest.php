@@ -53,18 +53,18 @@ it('adds to the index under a lock of its own, held and waited for five seconds'
         public function lock($name, $seconds = 0, $owner = null)
         {
             $this->locked[] = [$name, $seconds];
-            $recorder = $this;
 
-            return new class($this, $name, $seconds, $owner, $recorder) extends ArrayLock
+            return new class($this, $name, $seconds, $owner, $this->waited) extends ArrayLock
             {
-                public function __construct($store, $name, $seconds, $owner, private readonly object $recorder)
+                /** @param list<int> $waited */
+                public function __construct($store, $name, $seconds, $owner, private array &$waited)
                 {
                     parent::__construct($store, $name, $seconds, $owner);
                 }
 
                 public function block($seconds, $callback = null)
                 {
-                    $this->recorder->waited[] = $seconds;
+                    $this->waited[] = $seconds;
 
                     return parent::block($seconds, $callback);
                 }

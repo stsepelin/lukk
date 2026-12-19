@@ -207,6 +207,12 @@ it('answers 422, not 500, at step-up and change-password on a stored hash the ha
 
     $this->withToken($access)->postJson('/auth/confirm-password', ['password' => 'password'])->assertStatus(422);
     $this->withToken($access)->postJson('/auth/password', ['current_password' => 'password', 'password' => 'new-password-1', 'password_confirmation' => 'new-password-1'])->assertStatus(422);
+
+    config(['hashing.driver' => 'argon2id', 'lukk.migrate_bcrypt' => true]);
+    $this->withToken($access)->postJson('/auth/confirm-password', ['password' => 'password'])->assertOk();
+    $this->withToken($access)->postJson('/auth/password', ['current_password' => 'password', 'password' => 'new-password-1', 'password_confirmation' => 'new-password-1'])->assertOk();
+    expect(password_get_info($user->refresh()->password)['algoName'])->toBe('argon2id')
+        ->and(Hash::check('new-password-1', $user->password))->toBeTrue();
 });
 
 it('applies the safety net to a rebound RegisterRequest whose own rules omit it', function (mixed $password) {

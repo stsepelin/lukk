@@ -24,6 +24,10 @@ afterEach(function () {
     Lukk::$registerValidation = null;
 });
 
+/**
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
 function registerPayload(array $overrides = []): array
 {
     return array_merge([
@@ -43,7 +47,7 @@ it('registers a new user and returns a token pair (BFF mode)', function () {
         ->assertJsonStructure(['access_token', 'refresh_token', 'expires_in']);
 
     // The default create writes Laravel's `name` out of the box (stock schema).
-    $user = User::where('email', 'new@user.com')->first();
+    $user = User::where('email', 'new@user.com')->firstOrFail();
     expect($user)->not->toBeNull()->and($user->name)->toBe('New User');
 });
 
@@ -71,7 +75,7 @@ it('hashes the password (never stores plaintext)', function () {
 
     $this->postJson('/auth/register', registerPayload())->assertOk();
 
-    $user = User::where('email', 'new@user.com')->first();
+    $user = User::where('email', 'new@user.com')->firstOrFail();
     expect($user->password)->not->toBe('new-password-123')
         ->and(Hash::check('new-password-123', $user->password))->toBeTrue();
 });
@@ -205,7 +209,8 @@ it('rejects a malformed email with a 422, not a 500', function () {
 });
 
 it('rejects a registerUsing hook that does not return an Authenticatable', function () {
-    Lukk::registerUsing(fn (array $payload) => 'not-a-user');
+    // Exercise a broken host callback outside the documented return contract.
+    (new ReflectionMethod(Lukk::class, 'registerUsing'))->invoke(null, fn (array $payload) => 'not-a-user');
 
     expect(fn () => app(Register::class)(['email' => 'x@y.com', 'password' => 'secret-123456']))
         ->toThrow(RuntimeException::class);
@@ -214,7 +219,7 @@ it('rejects a registerUsing hook that does not return an Authenticatable', funct
 it('rejects a registerUsing hook that returns an existing user (no takeover)', function () {
     $existing = User::factory()->create(['email' => 'existing@user.com']);
     // Re-fetch so wasRecentlyCreated is false — i.e. a firstOrCreate-style existing account.
-    Lukk::registerUsing(fn (array $payload) => User::find($existing->getKey()));
+    Lukk::registerUsing(fn (array $payload) => User::query()->whereKey($existing->getKey())->firstOrFail());
 
     expect(fn () => app(Register::class)(['email' => 'x@y.com', 'password' => 'secret-123456']))
         ->toThrow(RuntimeException::class);
@@ -237,6 +242,7 @@ it('throttles the register endpoint per IP', function () {
 /** An invokable "create user" action, to exercise the class-string form of Lukk::registerUsing. */
 class RegistersMarkedUser
 {
+    /** @param array<string, mixed> $payload */
     public function __invoke(array $payload): User
     {
         return User::forceCreate([

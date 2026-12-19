@@ -169,6 +169,7 @@ it('refuses to report a write that did not happen', function () {
     {
         protected $table = 'refresh_tokens';
 
+        /** @param array<string, mixed> $options */
         public function saveQuietly(array $options = [])
         {
             return false;

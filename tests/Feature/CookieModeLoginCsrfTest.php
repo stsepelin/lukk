@@ -66,7 +66,7 @@ it('does not take a safelisted text/plain body for JSON', function () {
     User::factory()->create(['email' => 'plain@y.com']);
 
     $this->call('POST', '/auth/login', [], [], [], ['CONTENT_TYPE' => 'text/plain; x=/json', 'HTTP_SEC_FETCH_SITE' => 'cross-site'],
-        json_encode(['email' => 'plain@y.com', 'password' => 'password']))
+        json_encode(['email' => 'plain@y.com', 'password' => 'password'], JSON_THROW_ON_ERROR))
         ->assertStatus(415);
 });
 

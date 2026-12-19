@@ -2,14 +2,19 @@
 
 declare(strict_types=1);
 
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Lukk\Actions\AttemptLogin;
+use Lukk\Auth\LoginRateLimiter;
+use Lukk\Events\AccountLocked;
 use Lukk\Events\AccountReleased;
 use Lukk\Lockout\DatabaseLockoutRepository;
 use Lukk\Models\Lockout;
+use Lukk\Tests\Fixtures\User;
 
 uses()->group('lockout');
 
@@ -43,6 +48,35 @@ it('keeps one counter per guard, and finds it again', function () {
 
     expect($repo->recordFailure('login', 'ada', 'admin'))->toBe(2)
         ->and(DB::table('lukk_lockouts')->where('guard', 'admin')->value('attempts'))->toBe(2);
+});
+
+it('reserves the identifier and account together or rolls both back without announcing a lock', function () {
+    Event::fake([AccountLocked::class]);
+    $repo = lockouts(max: 1, after: 0);
+    config(['lukk.features.lockout' => true, 'lukk.lockout.max_attempts' => 1, 'lukk.lockout.release_after' => 0]);
+    $email = 'ada@example.com';
+    $user = User::factory()->create(['email' => $email]);
+    $identifier = LoginRateLimiter::lockoutSubject(null, $email);
+    $account = 'id:'.$user->getKey();
+    $request = Request::create('/auth/login', 'POST', ['email' => $email, 'password' => 'wrong']);
+    expect($repo->reserve('login', $identifier, 'api'))->toBe(1);
+
+    $writes = 0;
+    DB::listen(function ($query) use (&$writes) {
+        if (str_starts_with($query->sql, 'update "lukk_lockouts"') && ++$writes === 2) {
+            throw new RuntimeException('account write failed');
+        }
+    });
+
+    expect(fn () => app(AttemptLogin::class)($request))->toThrow(RuntimeException::class, 'account write failed');
+    Event::assertNotDispatched(AccountLocked::class);
+    expect($repo->locked('login', $identifier, 'api'))->toBeFalse()
+        ->and($repo->reserveMany('login', [$identifier, $account], 'api'))->toBe([2, 1])
+        ->and($repo->locked('login', $identifier, 'api'))->toBeTrue()
+        ->and($repo->locked('login', $account, 'api'))->toBeFalse();
+    Event::assertDispatchedTimes(AccountLocked::class, 1);
+    Event::assertDispatched(AccountLocked::class, fn ($event) => $event->subject === $identifier
+        && $event->purpose === 'login' && $event->guard === 'api');
 });
 
 it('reads an existing counter without trying to insert another', function () {

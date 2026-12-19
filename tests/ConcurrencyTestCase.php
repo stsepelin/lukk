@@ -38,6 +38,7 @@ class ConcurrencyTestCase extends Orchestra
         return getenv('LUKK_TEST_ENGINE') ?: static::$engine;
     }
 
+    /** @return array<string, mixed> */
     public static function config(string $engine): array
     {
         return $engine === 'pgsql'

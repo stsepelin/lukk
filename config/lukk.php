@@ -10,7 +10,7 @@ return [
     |--------------------------------------------------------------------------
     |
     | HS256 is correct while this application is the sole verifier of its own
-    | tokens (no keypair, no JWKS). Switch to RS256/ES256 with a keypair only
+    | tokens (no keypair, no JWKS). Switch to RS256, ES256, ES384 or ML-DSA with a keypair only
     | when an independent service must verify tokens without sharing the secret.
     |
     */
@@ -31,7 +31,7 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Asymmetric Keys (RS256 / ES256)
+    | Asymmetric Keys (RS256 / ES256 / ES384 / ML-DSA)
     |--------------------------------------------------------------------------
     |
     | Used only when "algorithm" is asymmetric. The private key signs (stamping
@@ -186,6 +186,11 @@ return [
     */
 
     'login_timebox_micros' => (int) env('LUKK_LOGIN_TIMEBOX_MICROS', 500_000),
+
+    // During a switch to Laravel's argon2id driver, accept existing bcrypt
+    // passwords and recovery codes on this guard. Keep HASH_VERIFY enabled.
+    // Successful logins upgrade the hash when hashing.rehash_on_login is on.
+    'migrate_bcrypt' => env('LUKK_MIGRATE_BCRYPT', false),
 
     /*
     |--------------------------------------------------------------------------
@@ -424,9 +429,8 @@ return [
         | Verification Window
         |--------------------------------------------------------------------------
         |
-        | How many 30-second steps of clock drift to accept on either side of the
-        | current code. Keep this tight — widening it enlarges the window an
-        | attacker can guess within, weakening the second factor.
+        | Accept the current 30-second step only (0), or allow one adjacent
+        | step on either side (1, the default). The maximum is one step.
         |
         */
 
@@ -605,8 +609,9 @@ return [
     | Denylist Cache Store
     |--------------------------------------------------------------------------
     |
-    | The cache store backing the revocation denylist. Set to null to use the
-    | application's default cache store.
+    | Use one persistent store shared by every worker. TOTP and challenge
+    | redemption require atomic add. Set to null to use the application's
+    | default cache store when it meets these requirements.
     |
     */
 

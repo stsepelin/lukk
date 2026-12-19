@@ -86,6 +86,7 @@ function bindRepositoryReporting(bool $original, bool $createdAt): void
  */
 function claimCacheOps(): ArrayObject
 {
+    /** @var ArrayObject<int, string> $ops */
     $ops = new ArrayObject;
     $record = function (string $op) use ($ops) {
         return function ($event) use ($op, $ops) {
@@ -102,6 +103,7 @@ function claimCacheOps(): ArrayObject
     return $ops;
 }
 
+/** @return array{access_token: string, refresh_token: string} */
 function signIn(User $user): array
 {
     return test()->postJson('/auth/login', ['email' => $user->email, 'password' => 'password'])->assertOk()->json();
@@ -445,7 +447,7 @@ it('falls back to the mint-time comparison for a repository that does not report
     // path, and the repository would have gone from working to logging people out by upgrading lukk.
     config(['lukk.claim_seconds' => 600]);
     bindRepositoryReporting(original: false, createdAt: true);
-    Log::spy();
+    $log = Log::spy();
     $user = User::factory()->create();
 
     // Refreshed 10 s in, then its marker came back: a successor, and still not revoked.
@@ -470,7 +472,7 @@ it('falls back to the mint-time comparison for a repository that does not report
         ->and(RefreshToken::where('family_id', $unclaimedFamily)->whereNull('revoked_at')->exists())->toBeFalse();
 
     // Working as documented, so nothing to warn about.
-    Log::shouldNotHaveReceived('warning');
+    $log->shouldNotHaveReceived('warning');
 });
 
 it('spends the whole mint-time tolerance on the original, and revokes it late all the same', function () {
@@ -502,7 +504,7 @@ it('recognises the original from `original` alone, without a createdAt and witho
     // silently disable the feature.
     config(['lukk.claim_seconds' => 600]);
     bindRepositoryReporting(original: true, createdAt: false);
-    Log::spy();
+    $log = Log::spy();
     $tokens = signIn(User::factory()->create());
     $family = familyFor($tokens['refresh_token']);
 
@@ -511,7 +513,7 @@ it('recognises the original from `original` alone, without a createdAt and witho
     $this->postJson('/auth/refresh', ['refresh_token' => $tokens['refresh_token']])->assertUnauthorized();
 
     expect(RefreshToken::where('family_id', $family)->whereNull('revoked_at')->exists())->toBeFalse();
-    Log::shouldNotHaveReceived('warning');
+    $log->shouldNotHaveReceived('warning');
 });
 
 it('never treats a successor as the original, however large the configured leeway', function () {
@@ -634,7 +636,7 @@ it('warns once per process when a replacement repository reports neither signal,
     config(['lukk.claim_seconds' => 600]);
     bindRepositoryReporting(original: false, createdAt: false);
 
-    Log::spy();
+    $log = Log::spy();
     $user = User::factory()->create();
     $first = signIn($user);
     $second = signIn($user);
@@ -654,7 +656,7 @@ it('warns once per process when a replacement repository reports neither signal,
         .'RefreshTokenRepository must populate RefreshTokenRecord::$original, or failing that '
         .'$createdAt.';
 
-    Log::shouldHaveReceived('warning')
+    $log->shouldHaveReceived('warning')
         ->once()
         ->withArgs(fn (string $message) => $message === $expected
             // Kept explicit: a future rewording is copied into `$expected`, and this is what stops one
@@ -669,8 +671,8 @@ it('never fails a refresh because logging the unrecognisable-original warning th
     config(['lukk.claim_seconds' => 600]);
     bindRepositoryReporting(original: false, createdAt: false);
 
-    Log::spy();
-    Log::shouldReceive('warning')->once()->andThrow(new RuntimeException('log channel down'));
+    $log = Log::spy();
+    $log->shouldReceive('warning')->once()->andThrow(new RuntimeException('log channel down'));
 
     $user = User::factory()->create();
     $first = signIn($user);

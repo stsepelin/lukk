@@ -41,7 +41,7 @@ it('exports the sessions, passkeys and two-factor state lukk holds', function ()
     // this test stayed green — while `RefreshTokenRecord::$createdAt` exists specifically to feed
     // this export. An export of nulls is a technically-complete Art. 15 answer that tells the
     // subject nothing.
-    expect($export['sessions'][0]['session'])->toBeString()->not->toBeEmpty()
+    expect($export['sessions'][0]['session'])->toBeString()->not()->toBeEmpty()
         ->and($export['sessions'][0]['created_at'])->toBeString()
         ->and($export['sessions'][0]['expires_at'])->toBeString()
         ->and($export['generated_at'])->toBeString();
@@ -61,16 +61,16 @@ it('never exports credential material', function () {
     $pair = $user->startSession();
     $user->forceFill([
         'two_factor_secret' => Crypt::encryptString('JBSWY3DPEHPK3PXP'),
-        'two_factor_recovery_codes' => Crypt::encryptString(json_encode(['code-one'])),
+        'two_factor_recovery_codes' => Crypt::encryptString(json_encode(['code-one'], JSON_THROW_ON_ERROR)),
         'two_factor_confirmed_at' => now(),
     ])->save();
 
     $serialized = json_encode(app(ExportAccount::class)($user->refresh()));
 
-    expect($serialized)->not->toContain('JBSWY3DPEHPK3PXP')
-        ->and($serialized)->not->toContain('code-one')
-        ->and($serialized)->not->toContain(hash('sha256', $pair->refreshToken))
-        ->and($serialized)->not->toContain($pair->refreshToken);
+    expect($serialized)->not()->toContain('JBSWY3DPEHPK3PXP')
+        ->and($serialized)->not()->toContain('code-one')
+        ->and($serialized)->not()->toContain(hash('sha256', $pair->refreshToken))
+        ->and($serialized)->not()->toContain($pair->refreshToken);
 });
 
 it('exports over HTTP behind step-up, and refuses without it', function () {
@@ -102,12 +102,12 @@ it('formats the two-factor timestamp whether the model casts it or not', functio
     $user = User::factory()->create();
     $export = app(ExportAccount::class);
 
-    $user->two_factor_confirmed_at = new DateTimeImmutable('2026-03-04T05:06:07+00:00');
+    $user->setAttribute('two_factor_confirmed_at', new DateTimeImmutable('2026-03-04T05:06:07+00:00'));
     expect($export($user)['two_factor']['confirmed_at'])->toStartWith('2026-03-04T05:06:07');
 
     // An uncast model hands over a raw string.
-    $user->two_factor_confirmed_at = '2026-03-04 05:06:07';
-    expect($export($user)['two_factor']['confirmed_at'])->toStartWith('2026-03-04T05:06:07');
+    $uncast = new GenericUser(['id' => $user->getKey(), 'two_factor_confirmed_at' => '2026-03-04 05:06:07']);
+    expect($export($uncast)['two_factor']['confirmed_at'])->toStartWith('2026-03-04T05:06:07');
 
     $user->two_factor_confirmed_at = null;
     expect($export($user)['two_factor']['confirmed_at'])->toBeNull();
@@ -132,12 +132,12 @@ it('exports the lockout counters erasure would delete, in all three key spaces',
     $export = app(ExportAccount::class)($user);
 
     expect($export['lockouts'])->toHaveCount(3)
-        ->and(collect($export['lockouts'])->pluck('purpose')->sort()->values()->all())->toBe(['confirm', 'login', 'login'])
-        ->and(collect($export['lockouts'])->pluck('attempts')->sort()->values()->all())->toBe([1, 1, 2])
+        ->and(collect((array) $export['lockouts'])->pluck('purpose')->sort()->values()->all())->toBe(['confirm', 'login', 'login'])
+        ->and(collect((array) $export['lockouts'])->pluck('attempts')->sort()->values()->all())->toBe([1, 1, 2])
         ->and($export['lockouts'][0])->toHaveKeys(['purpose', 'attempts', 'locked_at', 'first_failed_at', 'last_failed_at'])
         ->and($export['lockouts'][0]['last_failed_at'])->toBeString()
         // lukk's internal key format is not the subject's data; the purpose and counts are.
-        ->and(json_encode($export['lockouts']))->not->toContain('idn:')->not->toContain('id:');
+        ->and(json_encode($export['lockouts']))->not()->toContain('idn:')->not()->toContain('id:');
 });
 
 it('exports a non-account counter stored in plain text by an older release', function () {
@@ -217,7 +217,7 @@ it('exports the passkeys of a store that is not the passkeys table', function ()
     $user = User::factory()->create();
     $store->store($user->id, new NewPasskey('elsewhere', 'PUB', 0));
 
-    expect(collect(app(ExportAccount::class)($user)['passkeys'])->pluck('credential_id')->all())->toBe(['elsewhere']);
+    expect(collect((array) app(ExportAccount::class)($user)['passkeys'])->pluck('credential_id')->all())->toBe(['elsewhere']);
 });
 
 it('exports the counters of a lockout store that is not the lockout table', function () {
@@ -253,25 +253,21 @@ it('discloses every passkey field erasure destroys, in ISO-8601, and never the p
         'last_used_at' => now()->toIso8601String(),
         'aaguid' => 'adce0002-35bc-c60a-648b-0b25f1f05503',
         'transports' => ['usb', 'nfc'],
-    ]])->and(json_encode($export))->not->toContain('COSE-PUBLIC-KEY');
+    ]])->and(json_encode($export))->not()->toContain('COSE-PUBLIC-KEY');
 });
 
 it('exports only the allowlisted passkey fields a rebound store hands back, typed', function () {
     // A rebound PasskeyRepository is a swap seam: whatever it returns must not pass through verbatim —
     // a store that returns its whole row would publish the public key in an export.
     Schema::drop('passkeys');
-    app()->instance(PasskeyRepository::class, new class extends InMemoryPasskeyRepository
-    {
-        public function summariesForUser(int|string $userId): array
-        {
-            return [[
-                // A numeric id, as a store keyed on integers may hand it back; transports with junk between.
-                'credential_id' => 42, 'name' => 'phone', 'last_used_at' => 1_700_000_000,
-                'public_key' => 'COSE-PUBLIC-KEY', 'sign_count' => 9,
-                'created_at' => 'not a time', 'aaguid' => ['x'], 'transports' => ['usb', 3, ['n'], 'nfc'],
-            ]];
-        }
-    });
+    // Simulate an implementation that violates the repository's declared return type.
+    $repository = Mockery::mock(PasskeyRepository::class);
+    $repository->shouldReceive('summariesForUser')->andReturn([[
+        'credential_id' => 42, 'name' => 'phone', 'last_used_at' => 1_700_000_000,
+        'public_key' => 'COSE-PUBLIC-KEY', 'sign_count' => 9,
+        'created_at' => 'not a time', 'aaguid' => ['x'], 'transports' => ['usb', 3, ['n'], 'nfc'],
+    ]]);
+    app()->instance(PasskeyRepository::class, $repository);
 
     expect(app(ExportAccount::class)(User::factory()->create())['passkeys'])->toBe([[
         'credential_id' => '42',
@@ -293,12 +289,12 @@ it('exports only the allowlisted passkey fields a rebound store hands back, type
 it('exports when a pending password reset was requested, never its token', function () {
     $this->freezeSecond();
     $user = User::factory()->create(['email' => 'reset@example.test']);
-    $token = Password::broker()->createToken($user);
+    $token = Password::createToken($user);
 
     $export = app(ExportAccount::class)($user);
 
     expect($export['password_reset'])->toBe(['requested_at' => now()->toIso8601String()])
-        ->and(json_encode($export))->not->toContain($token)
+        ->and(json_encode($export))->not()->toContain($token)
         ->and(app(ExportAccount::class)(User::factory()->create())['password_reset'])->toBeNull();
 });
 
@@ -314,7 +310,7 @@ it('exports the configured broker\'s pending reset, on that broker\'s connection
     ]);
     Schema::drop('password_reset_tokens');
     $user = User::factory()->create();
-    Password::broker('lukkbroker')->createToken($user);
+    resetBroker('lukkbroker')->createToken($user);
 
     expect(app(ExportAccount::class)($user)['password_reset'])->not->toBeNull();
 });
@@ -336,7 +332,7 @@ it('exports an unconfirmed two-factor enrolment and the recovery codes left, nev
     $export = app(ExportAccount::class)($user->refresh());
 
     expect($export['two_factor'])->toMatchArray(['enabled' => false, 'pending' => true, 'recovery_codes_remaining' => 2])
-        ->and(json_encode($export))->not->toContain('JBSWY3DPEHPK3PXP');
+        ->and(json_encode($export))->not()->toContain('JBSWY3DPEHPK3PXP');
 
     $user->forceFill(['two_factor_confirmed_at' => now()])->save();
     expect(app(ExportAccount::class)($user->refresh())['two_factor'])->toMatchArray(['enabled' => true, 'pending' => false]);

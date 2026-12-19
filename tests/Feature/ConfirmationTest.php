@@ -5,10 +5,12 @@ declare(strict_types=1);
 use Firebase\JWT\JWT;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 use Lukk\Auth\ChallengeToken;
 use Lukk\Http\Middleware\RequireConfirmation;
 use Lukk\Lukk;
 use Lukk\Tests\Fixtures\User;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 uses()->group('confirmation');
@@ -99,8 +101,13 @@ it('expires the confirmation after the configured window', function () {
 // anyone already holding an access token.
 // ---------------------------------------------------------------------------
 
-/** One failed confirmation, with guards forgotten so each attempt is a fresh request (see CLAUDE.md). */
-function failConfirm(string $access, array $server = [])
+/**
+ * One failed confirmation, with guards forgotten so each attempt is a fresh request (see CLAUDE.md).
+ *
+ * @param  array<string, mixed>  $server
+ * @return TestResponse<Response>
+ */
+function failConfirm(string $access, array $server = []): TestResponse
 {
     app('auth')->forgetGuards();
 
@@ -326,7 +333,7 @@ it('confirms even when the route lists the gate before the auth middleware', fun
 
     // Earning the confirmation authenticated a request and left that user memoized, with `api` as
     // the default guard. A real request starts from neither.
-    $this->app['auth']->forgetGuards();
+    app('auth')->forgetGuards();
     config(['auth.defaults.guard' => 'web']);
 
     $this->withToken($access)->withHeaders($headers)

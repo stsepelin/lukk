@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Firebase\JWT\JWT;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Crypt;
 use Lukk\Auth\ChallengeToken;
 use Lukk\Contracts\TwoFactorProvider;
@@ -15,7 +16,7 @@ use PragmaRX\Google2FA\Google2FA;
 uses(MultiGuardTestCase::class)->group('multi-guard', 'two-factor');
 
 /** Enrol a real, confirmed second factor on the given model. */
-function enrolTwoFactor(object $model): string
+function enrolTwoFactor(Model $model): string
 {
     $secret = app(TwoFactorProvider::class)->generateSecret();
 

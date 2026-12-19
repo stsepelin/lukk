@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Lukk\Exceptions\RetryableValidationException;
 use Lukk\Tests\Fixtures\User;
+use Symfony\Component\HttpFoundation\Response;
 
 /*
  * RFC 9110 §10.2.3. The route-level throttles have always answered with `Retry-After`; the 429s and 423s
@@ -71,7 +73,7 @@ it('leaves a Retry-After the application already set', function () {
 
 class SetsItsOwnRetryAfter
 {
-    public function handle($request, Closure $next)
+    public function handle(Request $request, Closure $next): Response
     {
         return tap($next($request), fn ($response) => $response->headers->set('Retry-After', '7'));
     }

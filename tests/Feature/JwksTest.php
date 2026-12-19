@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+/** @param array{private: string, public: string} $keypair */
 function useAsymmetric(array $keypair, string $kid = 'k1'): void
 {
     config([
@@ -78,7 +79,11 @@ it('left-pads EC JWK coordinates to the curve field size (RFC 7518 §6.2.1.2)', 
         ."vZgXSH/NY5PkFE/aBr/L7h1jMC2hRANCAAS7NWz7LZyO8lYjoB6JN78izpITd/pS\n"
         ."X3v6f62UAyr+nQBTubRnb8cZA6Hn9gZbUOH+Ahlwo+978+SVycBXvdXH\n"
         ."-----END PRIVATE KEY-----\n";
-    $public = openssl_pkey_get_details(openssl_pkey_get_private($private))['key'];
+    $key = openssl_pkey_get_private($private);
+    assert($key !== false);
+    $details = openssl_pkey_get_details($key);
+    assert($details !== false);
+    $public = $details['key'];
 
     config([
         'lukk.algorithm' => 'ES256',

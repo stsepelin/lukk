@@ -32,14 +32,8 @@ class AccountController
     use ResolvesAuthenticatedUser;
 
     /**
-     * The personal data lukk holds — the AUTH slice only.
-     *
-     * lukk knows about sessions, passkeys and whether two-factor is on. It knows nothing about the
-     * data a subject actually cares about, so serving this alone as an Art. 15 response would
-     * under-disclose. Append your own domain data before you hand it over.
-     *
-     * Behind step-up for the same reason erasure is: it discloses everything lukk knows about
-     * someone, and a stolen access token should not be enough to pull that out.
+     * Export the selected guard's authentication metadata after step-up.
+     * The application must also account for other personal data it processes.
      */
     public function export(Request $request, ExportAccount $export): JsonResponse
     {

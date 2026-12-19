@@ -1,16 +1,36 @@
 <?php
 
-namespace Pest\PendingCalls;
+namespace {
+    use Orchestra\Testbench\TestCase;
+    use Pest\PendingCalls\BeforeEachCall;
+    use Pest\PendingCalls\TestCall;
+    use Pest\Support\HigherOrderTapProxy;
 
-/**
- * Inside a Pest closure `$this` is bound to the project's TestCase, but the static type is this
- * class, whose own `@mixin` names PHPUnit's TestCase — so every Laravel/Testbench helper
- * (`postJson`, `withToken`, `artisan`, `travel`) and every `tests/Pest.php` helper reads as undefined.
- *
- * @mixin \Lukk\Tests\TestCase
- * @mixin \Pest\Support\HigherOrderCallables
- * @mixin \Pest\Concerns\Testable
- */
-final class TestCall
-{
+    // Pest binds closures to the suite’s Testbench instance when the test runs.
+    /** @param-closure-this TestCase $closure */
+    function beforeEach(?Closure $closure = null): BeforeEachCall {}
+
+    /** @param-closure-this TestCase $closure */
+    function it(string $description, ?Closure $closure = null): TestCall {}
+
+    /**
+     * @param-closure-this TestCase $closure
+     * @return ($description is string ? TestCall : HigherOrderTapProxy)
+     */
+    function test(?string $description = null, ?Closure $closure = null): HigherOrderTapProxy|TestCall {}
+}
+
+namespace Pest\Support {
+    /** @mixin \Orchestra\Testbench\TestCase */
+    final class HigherOrderTapProxy {}
+}
+
+// PHPStan validates stub references in isolation.
+namespace Pest\PendingCalls {
+    final class TestCall {}
+    final class BeforeEachCall {}
+}
+
+namespace Orchestra\Testbench {
+    abstract class TestCase {}
 }

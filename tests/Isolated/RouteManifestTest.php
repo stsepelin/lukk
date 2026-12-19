@@ -27,7 +27,7 @@ function mountedRoutes(): array
 {
     return lukkRoutes()
         ->mapWithKeys(fn ($route) => [
-            implode('|', array_diff($route->methods(), ['HEAD'])).' '.$route->uri() => $route->gatherMiddleware(),
+            implode('|', array_diff($route->methods(), ['HEAD'])).' '.$route->uri() => array_values($route->gatherMiddleware()),
         ])
         ->all();
 }

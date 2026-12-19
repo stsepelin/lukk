@@ -28,7 +28,11 @@ use PragmaRX\Google2FA\Google2FA;
  */
 uses()->group('config');
 
-/** Keys the twoFactor flow reads. */
+/**
+ * Keys the twoFactor flow reads.
+ *
+ * @return list<string>
+ */
 function twoFactorKeys(): array
 {
     return [
@@ -43,19 +47,31 @@ function twoFactorKeys(): array
     ];
 }
 
-/** Keys the confirm flow reads. */
+/**
+ * Keys the confirm flow reads.
+ *
+ * @return list<string>
+ */
 function confirmKeys(): array
 {
     return ['confirm.ttl', 'confirm.header', 'leeway', 'algorithm'];
 }
 
-/** Keys the passkey flow reads. */
+/**
+ * Keys the passkey flow reads.
+ *
+ * @return list<string>
+ */
 function passkeyKeys(): array
 {
     return ['passkeys.challenge_ttl', 'passkeys.user_verification', 'passkeys.rp_name'];
 }
 
-/** Keys the ordinary sign-in → authenticate → rotate flow reads. */
+/**
+ * Keys the ordinary sign-in → authenticate → rotate flow reads.
+ *
+ * @return list<string>
+ */
 function coreKeys(): array
 {
     return [
@@ -67,7 +83,7 @@ function coreKeys(): array
         'rate_limits.login.ip_max_attempts', 'rate_limits.refresh.max_attempts', 'rate_limits.refresh.decay_seconds',
         // Unset means the sign-in equalizer falls back to its documented budget, not to none: a
         // Timebox of 0 is off, which is precisely the timing oracle the key exists to close.
-        'login_timebox_micros',
+        'login_timebox_micros', 'migrate_bcrypt',
     ];
 }
 
@@ -84,6 +100,7 @@ dataset('missing', [
     'absent (a config cached before the key existed)' => [fn (string $key) => withoutLukk($key)],
 ]);
 
+/** @return array{access_token: string, refresh_token: string} */
 function signInFully(User $user): array
 {
     return test()->postJson('/auth/login', ['email' => $user->email, 'password' => 'password'])
@@ -130,6 +147,12 @@ it('signs in, authenticates and rotates without it', function (Closure $break, s
     test()->withToken($tokens['access_token'])->postJson('/auth/session/claim')->assertSuccessful();
     app('auth')->forgetGuards();
     test()->postJson('/auth/refresh', ['refresh_token' => $tokens['refresh_token']])->assertOk();
+
+    if ($key === 'migrate_bcrypt') {
+        // A missing flag cannot reopen legacy verification on an Argon2id guard.
+        config(['hashing.driver' => 'argon2id', 'hashing.argon.verify' => true]);
+        $this->postJson('/auth/login', ['email' => $user->email, 'password' => 'password'])->assertStatus(422);
+    }
 })->with('missing')->with(coreKeys());
 
 it('completes a two-factor sign-in without it', function (Closure $break, string $key) {
@@ -294,6 +317,8 @@ it('keeps the refresh cookie Secure and __Host- prefixed without it', function (
  *
  * The point of this test is the FAILURE mode: adding a `?? default` without covering it turns this red,
  * so a default cannot quietly ship unexercised again. That is how 25 of 30 of them got here.
+ *
+ * @return list<string>
  */
 function guardedConfigKeys(): array
 {
@@ -314,8 +339,8 @@ function guardedConfigKeys(): array
         );
 
         foreach ($matches as $match) {
-            preg_match_all("/'([a-z_]+)'/", $match[2] ?? '', $brackets);
-            $path = ($match[1] ?? '') !== '' ? $match[1] : implode('.', $brackets[1]);
+            preg_match_all("/'([a-z_]+)'/", $match[2], $brackets);
+            $path = $match[1] !== '' ? $match[1] : implode('.', $brackets[1]);
 
             if ($path !== '') {
                 $keys[$path] = true;

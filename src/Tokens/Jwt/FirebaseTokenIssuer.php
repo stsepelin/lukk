@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Lukk\Tokens\Jwt;
 
-use Firebase\JWT\JWT;
 use Illuminate\Support\Str;
 use Lukk\Contracts\TokenIssuer;
 use Lukk\Lukk;
@@ -93,7 +92,7 @@ class FirebaseTokenIssuer implements TokenIssuer
 
         $signing = $this->keys->signingKey();
 
-        $token = JWT::encode(
+        $token = $this->keys->codec()::encode(
             $payload,
             $signing['key'],
             // Cast like `KeyRing::algorithm()` does, and for the same reason: `JWT::encode()` types

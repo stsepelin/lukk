@@ -7,6 +7,7 @@ use Illuminate\Contracts\Auth\UserProvider;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\Rules\Password as PasswordRule;
 use Lukk\Http\Requests\RegisterRequest;
 use Lukk\Lukk;
@@ -14,10 +15,11 @@ use Lukk\Support\HashablePassword;
 use Lukk\Tests\Fixtures\StricterRegisterRequest;
 use Lukk\Tests\Fixtures\User;
 use Lukk\Tests\Fixtures\WordedRegisterRequest;
+use Symfony\Component\HttpFoundation\Response;
 
 /*
- * NIST SP 800-63B-4 §3.1.1.2: a verifier that accepts Unicode SHOULD normalize (NFKC or NFKD) before
- * hashing. The same text arrives as different bytes from different keyboards — `é` as U+00E9 or as `e`
+ * Lukk's NFKC normalization preserves existing credential semantics across both backends.
+ * The same text arrives as different bytes from different keyboards — `é` as U+00E9 or as `e`
  * plus U+0301 — and hashed as typed, a password set on one device was "incorrect" on another.
  */
 
@@ -29,7 +31,8 @@ function storedHash(User $user): string
     return (string) DB::table('users')->where('id', $user->id)->value('password');
 }
 
-function login(string $email, string $password)
+/** @return TestResponse<Response> */
+function login(string $email, string $password): TestResponse
 {
     app('auth')->forgetGuards();
 
@@ -77,7 +80,7 @@ it('stores a reset password normalized', function () {
     $user = User::factory()->create();
 
     $this->postJson('/auth/reset-password', [
-        'email' => $user->email, 'token' => Password::broker()->createToken($user),
+        'email' => $user->email, 'token' => Password::createToken($user),
         'password' => DECOMPOSED, 'password_confirmation' => DECOMPOSED,
     ])->assertOk();
 
@@ -101,7 +104,7 @@ it('holds a new password to the policy as it will be stored, not as it was typed
         $user = User::query()->firstOrCreate(['email' => 'reset-policy@example.test'], ['name' => 'Ada', 'password' => Hash::make('old-password-1')]);
 
         return test()->postJson('/auth/reset-password', [
-            'email' => $user->email, 'token' => Password::broker()->createToken($user),
+            'email' => $user->email, 'token' => Password::createToken($user),
             'password' => $password, 'password_confirmation' => $password,
         ]);
     }],
@@ -321,6 +324,7 @@ it('fails closed on a hash the hasher refuses, and still tries the next spelling
         /** @var list<string> */
         public array $tried = [];
 
+        /** @param array<string, mixed> $credentials */
         public function validateCredentials(Authenticatable $user, #[SensitiveParameter] array $credentials): bool
         {
             $this->tried[] = $credentials['password'];
@@ -330,14 +334,25 @@ it('fails closed on a hash the hasher refuses, and still tries the next spelling
                 : $credentials['email'] === 'kept@y.com';
         }
 
-        public function retrieveById($identifier) {}
+        public function retrieveById($identifier)
+        {
+            return null;
+        }
 
-        public function retrieveByToken($identifier, #[SensitiveParameter] $token) {}
+        public function retrieveByToken($identifier, #[SensitiveParameter] $token)
+        {
+            return null;
+        }
 
         public function updateRememberToken(Authenticatable $user, #[SensitiveParameter] $token) {}
 
-        public function retrieveByCredentials(#[SensitiveParameter] array $credentials) {}
+        /** @param array<string, mixed> $credentials */
+        public function retrieveByCredentials(#[SensitiveParameter] array $credentials)
+        {
+            return null;
+        }
 
+        /** @param array<string, mixed> $credentials */
         public function rehashPasswordIfRequired(Authenticatable $user, #[SensitiveParameter] array $credentials, bool $force = false) {}
     };
 

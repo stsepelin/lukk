@@ -8,7 +8,11 @@ use Lukk\Http\Middleware\ForceJsonRequest;
 
 uses()->group('multi-guard');
 
-/** Mount lukk's routes again with an `admin` guard configured, and return its login route. */
+/**
+ * Mount lukk's routes again with an `admin` guard configured, and return its login route.
+ *
+ * @param  array<string, mixed>  $admin
+ */
 function adminLoginRoute(array $admin): RouteDefinition
 {
     config([
@@ -19,7 +23,7 @@ function adminLoginRoute(array $admin): RouteDefinition
     require dirname(__DIR__, 2).'/src/routes/api.php';
 
     return collect(Route::getRoutes()->getRoutes())
-        ->first(fn (RouteDefinition $route) => $route->uri() === 'staff/login');
+        ->firstOrFail(fn (RouteDefinition $route) => $route->uri() === 'staff/login');
 }
 
 it('mounts an extra guard on its own domain', function () {

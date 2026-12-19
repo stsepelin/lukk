@@ -7,6 +7,7 @@ use Illuminate\Auth\EloquentUserProvider;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Hashing\Hasher;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Hashing\AbstractHasher;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +17,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
 use Lukk\Actions\ChangePassword;
 use Lukk\Actions\RevokeAllSessions;
@@ -24,12 +26,18 @@ use Lukk\Contracts\LockoutRepository;
 use Lukk\Events\PasswordChanged;
 use Lukk\Models\Lockout;
 use Lukk\Models\RefreshToken;
+use Lukk\Support\TokenPair;
 use Lukk\Tests\Fixtures\PasswdColumnUser;
 use Lukk\Tests\Fixtures\User;
+use Symfony\Component\HttpFoundation\Response;
 
 uses()->group('change-password');
 
-/** A signed-in user plus the pair for the session they're doing it from. */
+/**
+ * A signed-in user plus the pair for the session they're doing it from.
+ *
+ * @return array{User, TokenPair}
+ */
 function signedIn(string $password = 'password'): array
 {
     $user = User::factory()->create(['password' => bcrypt($password)]);
@@ -395,11 +403,13 @@ function changeWithInterleaving(User $user, Closure $meanwhile, ?LockoutReposito
     {
         public ?Closure $meanwhile = null;
 
+        /** @param array<string, mixed> $credentials */
         public function validateCredentials(Authenticatable $user, #[SensitiveParameter] array $credentials): bool
         {
             // A provider may read more of the user than its password (a tenant, a status column): the
             // re-check hands it the whole account, with only the hash replaced by the one now stored.
-            $valid = parent::validateCredentials($user, $credentials) && $user->getAuthIdentifier() !== null && $user->email !== null;
+            assert($user instanceof User);
+            $valid = parent::validateCredentials($user, $credentials) && $user->getAuthIdentifier() !== null && $user->getAttribute('email') !== null;
 
             if ($this->meanwhile !== null) {
                 [$meanwhile, $this->meanwhile] = [$this->meanwhile, null];
@@ -430,9 +440,17 @@ it('does not write over a recovery reset that committed after the current passwo
 it('still changes the password when a concurrent sign-in only rehashed the same one', function () {
     // The hash moved, the password did not: refusing here would fail a legitimate change at random.
     $user = User::factory()->create();
+    $reads = 0;
+    DB::listen(function (QueryExecuted $query) use (&$reads) {
+        if (str_starts_with($query->sql, 'select "password" from "users"')) {
+            $reads++;
+        }
+    });
 
     changeWithInterleaving($user, fn () => DB::table('users')->where('id', $user->id)->update(['password' => Hash::make('password', ['rounds' => 5])]));
 
+    // Only the failed conditional write requires another password lookup.
+    expect($reads)->toBe(1);
     expect(Hash::check('attacker-chosen-1', DB::table('users')->where('id', $user->id)->value('password')))->toBeTrue();
 });
 
@@ -477,6 +495,8 @@ it('tells the user model\'s observers once the password is stored, outside any t
         };
     };
     User::updating($note('updating'));
+    // A listener returning a value must not suppress a later audit observer.
+    User::updated(fn () => true);
     User::updated($note('updated'));
     User::saved($note('saved'));
 
@@ -501,7 +521,7 @@ class AuditedUser extends User
 
 it('fires the event class a model maps to `updated`, as a save would', function () {
     Event::fake([PasswordAudited::class]);
-    $user = AuditedUser::query()->findOrFail(User::factory()->create()->getKey());
+    $user = AuditedUser::query()->whereKey(User::factory()->create()->getKey())->firstOrFail();
 
     changeWithInterleaving($user, fn () => null);
 
@@ -515,16 +535,19 @@ it('takes the password as written when the row already holds the very hash it wa
     // here by another request storing the same new password first.
     Hash::extend('unsalted', fn () => new class extends AbstractHasher implements Hasher
     {
+        /** @param array<string, mixed> $options */
         public function make(#[SensitiveParameter] $value, array $options = []): string
         {
             return 'unsalted:'.hash('sha256', (string) $value);
         }
 
+        /** @param array<string, mixed> $options */
         public function check(#[SensitiveParameter] $value, $hashedValue, array $options = []): bool
         {
             return hash_equals((string) $hashedValue, $this->make($value));
         }
 
+        /** @param array<string, mixed> $options */
         public function needsRehash($hashedValue, array $options = []): bool
         {
             return false;
@@ -533,8 +556,17 @@ it('takes the password as written when the row already holds the very hash it wa
     config(['hashing.driver' => 'unsalted']);
     $user = User::factory()->create(['password' => Hash::make('password')]);
 
-    changeWithInterleaving($user, fn () => DB::table('users')->where('id', $user->id)->update(['password' => Hash::make('attacker-chosen-1')]));
+    $writes = 0;
+    changeWithInterleaving($user, function () use ($user, &$writes) {
+        DB::table('users')->where('id', $user->id)->update(['password' => Hash::make('attacker-chosen-1')]);
+        DB::listen(function (QueryExecuted $query) use (&$writes) {
+            if (str_starts_with($query->sql, 'update "users" set')) {
+                $writes++;
+            }
+        });
+    });
 
+    expect($writes)->toBe(1);
     expect(DB::table('users')->where('id', $user->id)->value('password'))->toBe(Hash::make('attacker-chosen-1'));
 });
 
@@ -547,13 +579,14 @@ it('changes the password for a model with no event dispatcher', function () {
     try {
         changeWithInterleaving($user, fn () => null);
     } finally {
-        User::setEventDispatcher($dispatcher);
+        User::setEventDispatcher(notNull($dispatcher));
     }
 
     expect(Hash::check('attacker-chosen-1', (string) DB::table('users')->where('id', $user->id)->value('password')))->toBeTrue();
 });
 
-function changeTo(string $access, string $password = 'new-password-1')
+/** @return TestResponse<Response> */
+function changeTo(string $access, string $password = 'new-password-1'): TestResponse
 {
     return test()->withToken($access)->postJson('/auth/password', [
         'current_password' => 'password', 'password' => $password, 'password_confirmation' => $password,
@@ -564,7 +597,7 @@ it('drops a reset link requested before the change', function () {
     // A reset token outlives the password it was requested for. Whoever asked for one could let the owner
     // change the password and then undo that with the older link.
     [$user, $pair] = signedIn();
-    $token = Password::broker()->createToken($user);
+    $token = Password::createToken($user);
 
     changeTo($pair->accessToken)->assertOk();
 
@@ -582,8 +615,8 @@ it('drops it from the broker lukk is configured with', function () {
     });
     config(['auth.passwords.other' => ['provider' => 'users', 'table' => 'other_resets', 'expire' => 60, 'throttle' => 0], 'lukk.password_reset.broker' => 'other']);
     [$user, $pair] = signedIn();
-    Password::broker('other')->createToken($user);
-    Password::broker()->createToken($user);
+    resetBroker('other')->createToken($user);
+    Password::createToken($user);
 
     changeTo($pair->accessToken)->assertOk();
 
@@ -602,7 +635,7 @@ it('changes the password where the reset table was never published', function ()
     // Not attempted and swallowed: with no table there is nothing to ask the broker for.
     Exceptions::assertNothingReported();
 
-    expect(Hash::check('new-password-1', $user->fresh()->password))->toBeTrue();
+    expect(Hash::check('new-password-1', notNull($user->fresh())->getAuthPassword()))->toBeTrue();
 });
 
 it('reports, and does not fail the change on, a broker that cannot delete', function () {
@@ -614,7 +647,7 @@ it('reports, and does not fail the change on, a broker that cannot delete', func
     changeTo($pair->accessToken)->assertOk();
 
     Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'broker down');
-    expect(Hash::check('new-password-1', $user->fresh()->password))->toBeTrue();
+    expect(Hash::check('new-password-1', notNull($user->fresh())->getAuthPassword()))->toBeTrue();
 });
 
 /** An account model that takes no part in password resets. */
@@ -631,11 +664,11 @@ class AccountWithoutResets extends Model implements Authenticatable
 
 it('asks the broker nothing for a model that cannot reset its password', function () {
     // `deleteToken()` takes a `CanResetPassword`; a model that is not one has no reset rows to drop.
-    $user = AccountWithoutResets::query()->find(User::factory()->create()->id);
+    $user = AccountWithoutResets::query()->whereKey(User::factory()->create()->id)->firstOrFail();
     Exceptions::fake();
 
     (new ChangePassword(new EloquentUserProvider(app('hash'), AccountWithoutResets::class), app(RevokeOtherSessions::class), app(RevokeAllSessions::class)))($user, 'password', 'new-password-1', null);
 
     Exceptions::assertNothingReported();
-    expect(Hash::check('new-password-1', $user->fresh()->password))->toBeTrue();
+    expect(Hash::check('new-password-1', notNull($user->fresh())->getAuthPassword()))->toBeTrue();
 });

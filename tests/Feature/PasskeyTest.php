@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Auth\EloquentUserProvider;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Hashing\BcryptHasher;
 use Illuminate\Support\Facades\Auth;
@@ -31,7 +32,9 @@ use Lukk\Support\Abilities;
 use Lukk\Support\NewPasskey;
 use Lukk\Tests\Fixtures\FakeWebAuthnCeremony;
 use Lukk\Tests\Fixtures\User;
+use Orchestra\Testbench\TestCase;
 use PragmaRX\Google2FA\Google2FA;
+use Symfony\Component\HttpFoundation\Response;
 
 uses()->group('passkeys');
 
@@ -46,8 +49,12 @@ function storePasskey(int|string $userId, string $credentialId, int $signCount =
     app(PasskeyRepository::class)->store($userId, new NewPasskey($credentialId, $uvInitialized ? 'PUB+uv' : 'PUB', $signCount));
 }
 
-/** Run a passkey login ceremony with the fake authenticator, optionally reporting user verification. */
-function passkeyLogin(object $test, string $credentialId, bool $uv, int $signCount = 1): TestResponse
+/**
+ * Run a passkey login ceremony with the fake authenticator, optionally reporting user verification.
+ *
+ * @return TestResponse<Response>
+ */
+function passkeyLogin(TestCase $test, string $credentialId, bool $uv, int $signCount = 1): TestResponse
 {
     $start = $test->postJson('/auth/passkeys/login-options')->assertOk()->json();
 
@@ -57,8 +64,12 @@ function passkeyLogin(object $test, string $credentialId, bool $uv, int $signCou
     ]);
 }
 
-/** Run a passkey STEP-UP ceremony through its own options route, as the client is expected to. */
-function passkeyStepUp(object $test, string $access, string $credentialId, bool $uv, int $signCount = 1): TestResponse
+/**
+ * Run a passkey STEP-UP ceremony through its own options route, as the client is expected to.
+ *
+ * @return TestResponse<Response>
+ */
+function passkeyStepUp(TestCase $test, string $access, string $credentialId, bool $uv, int $signCount = 1): TestResponse
 {
     $start = $test->withToken($access)->postJson('/auth/confirm-passkey/options')->assertOk()->json();
 
@@ -72,14 +83,14 @@ it('refuses a ceremony id lukk could never have issued before it reaches the cac
     // lukk issues UUIDs. An arbitrary string went straight into a cache key, and on a store with a
     // bounded key column (the database store's varchar(255) on PostgreSQL or strict MySQL) a long
     // one raised a query exception: a 500 on an unauthenticated route instead of a 422.
-    Cache::spy();
+    $cache = Cache::spy();
 
     $this->postJson('/auth/passkeys/login', [
         'ceremony_id' => str_repeat('a', 300),
         'credential' => ['id' => 'x'],
     ])->assertStatus(422)->assertJsonValidationErrors('ceremony_id');
 
-    Cache::shouldNotHaveReceived('add');
+    $cache->shouldNotHaveReceived('add');
 });
 
 it('registers a passkey (auth + confirmation)', function () {
@@ -308,7 +319,7 @@ it('deletes only a credential id spelled exactly as it is stored', function (str
     $loose = Mockery::mock(PasskeyRepository::class);
     $loose->shouldReceive('credentialIdsFor')->with($user->id)->andReturn(['AbCdEf']);
     $loose->shouldReceive('delete')->andReturn(true);
-    $this->app->instance(PasskeyRepository::class, $loose);
+    app()->instance(PasskeyRepository::class, $loose);
 
     $this->withToken($access)->withHeaders($headers)->deleteJson('/auth/passkeys/'.rawurlencode($spelling))->assertNoContent();
 
@@ -341,7 +352,7 @@ it('stores only well-formed transport hints, and only a handful', function () {
         ],
     ]])->assertNoContent();
 
-    expect(Passkey::query()->find('cred-transports')->transports)
+    expect(Passkey::query()->findOrFail('cred-transports')->transports)
         ->toBe(['usb', str_repeat('b', 32), 'smart-card', 'hybrid', 'internal', 'nfc', 'ble', 'cable2']);
 });
 
@@ -355,7 +366,7 @@ it('stores transport hints as a list when the client sends an object', function 
         'challenge' => $challenge, 'id' => 'cred-keyed', 'transports' => ['a' => 'usb', 'b' => 'nfc', 3 => 'ble'],
     ]])->assertNoContent();
 
-    expect(Passkey::query()->find('cred-keyed')->transports)->toBe(['usb', 'nfc', 'ble']);
+    expect(Passkey::query()->findOrFail('cred-keyed')->transports)->toBe(['usb', 'nfc', 'ble']);
 });
 
 it('ends the account\'s other sessions when a passkey is removed, and keeps this one', function () {
@@ -600,7 +611,11 @@ it('still lets a verified user sign in with a passkey when block_unverified_logi
     ])->assertOk()->assertJsonStructure(['access_token']);
 });
 
-/** Present `cred-1` with the given counter to a fresh sign-in ceremony. */
+/**
+ * Present `cred-1` with the given counter to a fresh sign-in ceremony.
+ *
+ * @return TestResponse<Response>
+ */
 function presentPasskey(int $signCount): TestResponse
 {
     $start = test()->postJson('/auth/passkeys/login-options')->json();
@@ -647,7 +662,11 @@ it('refuses a credential id that is not a string, rather than failing on its typ
     expect(fn () => app(FinishPasskeyLogin::class)($ceremony, ['id' => 123]))->toThrow(ValidationException::class);
 });
 
-/** Register `$credentialId` for a fresh user through the HTTP ceremony. */
+/**
+ * Register `$credentialId` for a fresh user through the HTTP ceremony.
+ *
+ * @return TestResponse<Response>
+ */
 function registerPasskey(string $credentialId): TestResponse
 {
     $access = User::factory()->create()->startSession()->accessToken;
@@ -680,12 +699,12 @@ it('names the new credential after the email, or the id when there is none', fun
     {
         protected $table = 'users';
 
-        public function getEmailAttribute(): ?string
+        public function getEmailAttribute(): null
         {
             return null;
         }
     };
-    $model = $anonymous::query()->findOrFail($user->getKey());
+    $model = $anonymous::query()->whereKey($user->getKey())->firstOrFail();
 
     expect(app(StartPasskeyRegistration::class)($model)['user'])->toBe((string) $user->getKey());
 });
@@ -715,7 +734,7 @@ it('challenges for the second factor when user verification is not required', fu
 });
 
 /** Enrol and confirm a real second factor. Named apart from the multi-guard suite's own helper. */
-function confirmSecondFactorFor(object $model): string
+function confirmSecondFactorFor(Model $model): string
 {
     $secret = app(TwoFactorProvider::class)->generateSecret();
 
@@ -816,6 +835,7 @@ function legacyMd5Hasher(): BcryptHasher
 {
     return new class(['rounds' => 4]) extends BcryptHasher
     {
+        /** @param array<string, mixed> $options */
         public function check($value, $hashedValue, array $options = []): bool
         {
             return hash_equals((string) $hashedValue, 'md5:'.md5($value)) || parent::check($value, $hashedValue, $options);
@@ -824,7 +844,7 @@ function legacyMd5Hasher(): BcryptHasher
 }
 
 /** An account whose password confirms, and a presence-only passkey on it: the passkey must not meet its bar. */
-function assertWorkingPasswordKeepsTheBar(object $test, User $user, string $stored): void
+function assertWorkingPasswordKeepsTheBar(TestCase $test, User $user, string $stored): void
 {
     DB::table('users')->where('id', $user->id)->update(['password' => $stored]);
     $access = $user->startSession()->accessToken;

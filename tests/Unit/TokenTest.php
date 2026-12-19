@@ -28,7 +28,7 @@ it('verifies a freshly issued access token and exposes its claims', function () 
 });
 
 it('rejects an unsigned alg=none token', function () {
-    $b64 = fn (array $x) => rtrim(strtr(base64_encode(json_encode($x)), '+/', '-_'), '=');
+    $b64 = fn (array $x) => rtrim(strtr(base64_encode(json_encode($x, JSON_THROW_ON_ERROR)), '+/', '-_'), '=');
     $none = $b64(['alg' => 'none', 'typ' => 'JWT']).'.'.$b64([
         'iss' => config('lukk.issuer'), 'aud' => config('lukk.audience'),
         'sub' => '1', 'fid' => 'f', 'jti' => 'j', 'exp' => time() + 100,
@@ -339,7 +339,11 @@ it('mints an integer lifetime whatever shape access_ttl arrives in', function (m
     'not a number at all' => ['abc', 900],
 ]);
 
-/** Mint a token with exactly these claims, signed by this guard's key. */
+/**
+ * Mint a token with exactly these claims, signed by this guard's key.
+ *
+ * @param  array<string, mixed>  $claims
+ */
 function signedClaims(array $claims): string
 {
     $cfg = Lukk::guardConfig();

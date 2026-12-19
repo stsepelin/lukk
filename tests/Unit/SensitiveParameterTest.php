@@ -45,8 +45,9 @@ it('keeps a presented refresh token out of the trace of a rotation that throws',
         $frame = collect($e->getTrace())->first(fn (array $frame) => ($frame['class'] ?? null) === RotateRefreshToken::class
             && $frame['function'] === '__invoke');
 
+        assert(isset($frame['args'][0]));
         expect($frame['args'][0])->toBeInstanceOf(SensitiveParameterValue::class)
-            // Nor does it surface in any other frame: the hash is computed inside, so the raw value has no other path.
+                // Nor does it surface in any other frame: the hash is computed inside, so the raw value has no other path.
             ->and(collect($e->getTrace())->flatMap(fn (array $f) => $f['args'] ?? [])->contains($pair->refreshToken))->toBeFalse();
     } finally {
         ini_set('zend.exception_ignore_args', (string) $ignoreArgs);

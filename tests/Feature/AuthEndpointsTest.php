@@ -136,7 +136,8 @@ it('denylists every family before revoking the rows on logout-all', function () 
     $seen = [];
     app()->instance(Denylist::class, new class($seen) implements Denylist
     {
-        public function __construct(public &$seen) {}
+        /** @param list<int> $seen */
+        public function __construct(public array &$seen) {}
 
         public function revokeJti(string $jti, int $ttlSeconds): void {}
 
@@ -159,6 +160,7 @@ it('denylists every family before revoking the rows on logout-all', function () 
 
     app(RevokeAllSessions::class)($user->getKey());
 
+    assert($seen !== []);
     expect($seen)->not->toBeEmpty()->and(min($seen))->toBeGreaterThan(0);
 });
 
@@ -301,7 +303,7 @@ it('revokes a family in two statements, closing the PostgreSQL snapshot window',
 
     revokeAll()($user->getKey());
     expect($updates)->toHaveCount(2)
-        ->each->toContain('"family_id" in');
+        ->each()->toContain('"family_id" in');
 
     $updates = [];
     revokeSession()((string) RefreshToken::value('family_id'));
@@ -530,6 +532,7 @@ it('denylists a presented co-issuer token only for the rest of its life', functi
     ], $cfg['secret'], $cfg['algorithm'], head: ['typ' => 'at+jwt']);
     $denylist = new class(app(Denylist::class)) implements Denylist
     {
+        /** @var array<string, int> */
         public array $jtis = [];
 
         public function __construct(private Denylist $inner) {}

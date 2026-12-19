@@ -25,8 +25,9 @@ it('authenticates a user for the current request via actingAs', function () {
 
     Lukk::actingAs($user);
 
-    expect(auth()->guard('api')->user())->not->toBeNull()
-        ->and(auth()->guard('api')->user()->is($user))->toBeTrue();
+    $actor = auth()->guard('api')->user();
+    assert($actor instanceof User);
+    expect($actor->is($user))->toBeTrue();
 });
 
 it('exposes sessions and revokes them via the HasRefreshTokens trait', function () {

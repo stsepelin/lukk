@@ -33,6 +33,7 @@ it('writes a fresh 256-bit secret into the .env file', function () {
         ->assertSuccessful();
 
     $contents = file_get_contents(secretEnvPath());
+    assert($contents !== false);
     expect($contents)->toMatch('/^LUKK_SECRET=[0-9a-f]{64}$/m');
     // The running config reflects the new key immediately.
     expect(strlen((string) config('lukk.secret')))->toBe(64);
@@ -44,8 +45,9 @@ it('replaces an existing secret in place with --force', function () {
     command('lukk:secret', ['--force' => true])->assertSuccessful();
 
     $contents = file_get_contents(secretEnvPath());
+    assert($contents !== false);
     expect($contents)
-        ->not->toContain('LUKK_SECRET=old')
+        ->not()->toContain('LUKK_SECRET=old')
         ->toContain('LUKK_ISSUER=https://api.example.com')
         ->toMatch('/^LUKK_SECRET=[0-9a-f]{64}$/m');
     // No duplicate key appended.
@@ -58,8 +60,9 @@ it('writes a per-guard secret to LUKK_<GUARD>_SECRET with --guard', function () 
     command('lukk:secret', ['--guard' => 'admin'])->assertSuccessful();
 
     $contents = file_get_contents(secretEnvPath());
+    assert($contents !== false);
     expect($contents)->toMatch('/^LUKK_ADMIN_SECRET=[0-9a-f]{64}$/m')
-        ->not->toContain('LUKK_SECRET=');
+        ->not()->toContain('LUKK_SECRET=');
     // The running config reflects the new per-guard key.
     expect(strlen((string) config('lukk.guards.admin.secret')))->toBe(64);
 });

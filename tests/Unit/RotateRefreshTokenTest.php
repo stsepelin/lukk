@@ -507,7 +507,7 @@ it('dates auth_time from the stored sign-in, whatever refresh_ttl is configured 
     }
     config(['lukk' => $lukk]);
 
-    expect(verifier()->verify(rotate()($pair->refreshToken)->accessToken)->auth_time)->toBe($signedIn);
+    expect(claims(rotate()($pair->refreshToken)->accessToken)->auth_time)->toBe($signedIn);
 })->with(['configured' => [3600], 'default, key missing' => [null]]);
 
 it('records the rotated token\'s lifetime in the configured denylist store', function () {

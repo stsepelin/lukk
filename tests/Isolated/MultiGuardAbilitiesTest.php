@@ -113,6 +113,7 @@ it('keeps an assumed token per guard, instead of clobbering the previous one', f
     Lukk::actingAs($admin, 'admin', ['admin.all']);
     Lukk::actingAs($user, config('lukk.guard'), ['orders.read']);
 
+    /** @var array<string, VerifiedToken> $assumed */
     $assumed = app(VerifiedToken::class);
 
     expect($assumed['admin']->abilities->all())->toBe(['admin.all'])

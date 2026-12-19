@@ -31,8 +31,7 @@ permissions:
 jobs:
   changed:
     if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'mutation')
-    runs-on: ubuntu-latest
-    # `--class` is a PREFIX match, so a PR touching 20 classes can mutate 44 files / ~1,700 mutants.
+    runs-on: ubuntu-26.04
     # What it costs depends on WHICH classes: a mutant in an action runs a handful of tests, one in
     # `LukkServiceProvider` or `Lukk` runs most of the suite (9 minutes for the provider alone on ten
     # local processes when every mutant is caught, twice that when some survive — a 4-vCPU runner is
@@ -50,9 +49,12 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          php-version: '8.4'
+          php-version: '8.5'
           coverage: xdebug
           ini-values: zend.assertions=1
+
+      - name: Verify PHP can sign and verify ML-DSA-44
+        run: bash .github/scripts/check-ml-dsa.sh
 
       # paratest 7.28.0 (2026-11-12) groups `SuiteLoader::$tests`, and Pest <= 5.3.5 crashes on it in every
       # `--parallel` run (`WrapperRunner::getTestFiles(): Argument #1 must be of type string, array given`).
@@ -66,34 +68,25 @@ jobs:
       - name: Patch the mutation plugin so a mutant that ran no test is not a kill
         run: php .github/scripts/patch-pest-mutate.php
 
-      - name: Mutate the classes this PR touches
+      - name: Mutate the source files this PR touches
         env:
           # Through the environment, never interpolated into the script: a ref name is somebody's text.
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
           base="$(git merge-base "origin/$BASE_REF" HEAD)"
-          # `--class` takes PSR-4 names, so map `src/Foo/Bar.php` → `Lukk\Foo\Bar`. Only files that
-          # still exist (a deleted one has no class to mutate), and only class files — `src/routes/*.php`
-          # is a route manifest, not a class, and naming it would filter everything out.
-          classes="$(git diff --name-only --diff-filter=ACMR "$base" HEAD -- 'src/**.php' \
-            | { grep -E '^src/([A-Z][^/]*/)*[A-Z][^/]*\.php$' || true; } \
-            | sed -E 's#^src/#Lukk/#; s#\.php$##; s#/#\\#g' \
-            | paste -sd, -)"
-          if [ -z "$classes" ]; then
-            echo "No mutable src/ classes changed — nothing to do."
+          # --class omits enums and route manifests. Use the same path selector as the nightly jobs.
+          files="$(git diff --name-only --diff-filter=ACMR "$base" HEAD -- 'src/**.php' | paste -sd, -)"
+          if [ -z "$files" ]; then
+            echo "No PHP source files changed."
             exit 0
           fi
-          echo "Mutating: $classes"
-          # The SAME floor the nightly run uses (`run-mutation.sh` holds it), not 100. A demand for 100 here would fail nearly every
-          # pull request — a new class arrives with survivors before its tests do — and a gate that is always red gets
-          # switched off, which is worse than no gate. This one fires when a change makes the classes it
-          # touches measurably worse. Paying the debt down is done by raising the floor, deliberately.
-          .github/scripts/run-mutation.sh --class="$classes"
+          echo "Mutating: $files"
+          .github/scripts/run-mutation.sh --path="$files"
 
   full:
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # Sharded by path, because three files are not like the rest. The service provider, the `Lukk` hub
     # and the route manifest run on every request, so nearly every test covers their lines: a mutant
     # there has to run most of the suite to be judged, where a mutant in an action runs a handful of
@@ -127,9 +120,12 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          php-version: '8.4'
+          php-version: '8.5'
           coverage: xdebug
           ini-values: zend.assertions=1
+
+      - name: Verify PHP can sign and verify ML-DSA-44
+        run: bash .github/scripts/check-ml-dsa.sh
 
       # paratest 7.28.0 (2026-11-12) groups `SuiteLoader::$tests`, and Pest <= 5.3.5 crashes on it in every
       # `--parallel` run (`WrapperRunner::getTestFiles(): Argument #1 must be of type string, array given`).
@@ -143,8 +139,6 @@ jobs:
       - name: Patch the mutation plugin so a mutant that ran no test is not a kill
         run: php .github/scripts/patch-pest-mutate.php
 
-      # The floor is 99 (`run-mutation.sh`), just under what the package measures. Raise it as the score
-      # rises — never lower it to turn a build green. The PR job above uses the same number. A timeout
-      # fails the shard: it is not a kill.
+      # Both jobs require every generated mutant to be caught. A timeout fails the shard.
       - name: Mutation score
         run: .github/scripts/run-mutation.sh --everything ${{ matrix.args }}

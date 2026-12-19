@@ -41,6 +41,7 @@ uses(ConcurrencyTestCase::class)->group('concurrency');
  * as a 500 on every route that looks the family or the user up.
  */
 
+/** @param array<string, mixed> $claims */
 function coIssuedAccess(array $claims): string
 {
     $cfg = Lukk::guardConfig();
@@ -118,7 +119,11 @@ function coIssuerGuard(string|EloquentUserProvider $model, string $sub): ?Authen
     return $guard(Request::create('/', server: ['HTTP_AUTHORIZATION' => 'Bearer '.coIssuedAccess(['sub' => $sub])]));
 }
 
-/** The guard's result for `$sub`, and how many statements it ran on any connection. */
+/**
+ * The guard's result for `$sub`, and how many statements it ran on any connection.
+ *
+ * @return array{?Authenticatable, int}
+ */
 function guardWithQueries(string|EloquentUserProvider $model, string $sub): array
 {
     $queries = 0;

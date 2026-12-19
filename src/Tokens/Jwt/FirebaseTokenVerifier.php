@@ -47,7 +47,7 @@ class FirebaseTokenVerifier implements TokenVerifier
 
         try {
             // One Key (symmetric) or a kid-addressed set (asymmetric), decoded under the pinned alg.
-            $claims = JWT::decode($jwt, $this->keys->verificationKeys(), $headers);
+            $claims = $this->keys->codec()::decode($jwt, $this->keys->verificationKeys(), $headers);
         } catch (Throwable) {
             return null;
         }

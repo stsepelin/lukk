@@ -9,6 +9,8 @@ includes:
 
 parameters:
     level: 8
+    stubFiles:
+        - phpstan/FirebaseJwt.stub
     paths:
         - src
         # The two fixtures, and ONLY them. lukk's consumer-facing `Concerns\Has*` traits have no

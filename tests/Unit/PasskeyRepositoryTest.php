@@ -22,7 +22,7 @@ function passkeys(): PasskeyRepository
 it('stores and finds a credential, encrypting the public key at rest', function () {
     passkeys()->store(7, new NewPasskey('cred-1', 'COSE-PUBLIC-KEY', 0, ['internal'], 'aaguid-x'), 'My iPhone');
 
-    $record = passkeys()->findByCredentialId('cred-1');
+    $record = notNull(passkeys()->findByCredentialId('cred-1'));
 
     expect($record->credentialId)->toBe('cred-1')
         ->and($record->userId)->toEqual(7)

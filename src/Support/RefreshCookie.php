@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Lukk\Support;
 
 use Lukk\Lukk;
+use Symfony\Component\HttpFoundation\Cookie;
 
 /**
  * The refresh-token cookie's name + Secure attribute, resolved together so the set
@@ -17,6 +18,41 @@ use Lukk\Lukk;
  */
 class RefreshCookie
 {
+    public static function forPair(TokenPair $pair): Cookie
+    {
+        $expires = self::expiresAt($pair->refreshExpiresAt);
+
+        if ($expires === null) {
+            $minutes = self::ttlMinutes();
+            // Preserve the session sentinel. Only a duration needs conversion to a timestamp.
+            $expires = $minutes === 0 ? $minutes : now()->addMinutes($minutes)->getTimestamp();
+        }
+
+        return self::make($pair->refreshToken, $expires);
+    }
+
+    public static function forget(): Cookie
+    {
+        // Zero creates a session cookie. Use an absolute date in the past.
+        return self::make('', 1);
+    }
+
+    private static function make(#[\SensitiveParameter] string $value, int $expires): Cookie
+    {
+        // Laravel's CookieJar fills a null domain from session.domain. Symfony
+        // validates __Host- at construction, before withDomain(null) can run.
+        return new Cookie(
+            name: self::name(),
+            value: $value,
+            expire: $expires,
+            path: '/',
+            domain: null,
+            secure: self::secure(),
+            httpOnly: true,
+            sameSite: Cookie::SAMESITE_STRICT,
+        );
+    }
+
     public static function secure(): bool
     {
         return (bool) (Lukk::guardConfig()['cookie']['secure'] ?? true);

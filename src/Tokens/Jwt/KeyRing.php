@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Lukk\Tokens\Jwt;
 
+use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
 use InvalidArgumentException;
 use OpenSSLAsymmetricKey;
@@ -13,7 +14,7 @@ use OpenSSLAsymmetricKey;
  * behind one interface:
  *
  *  - **symmetric** (`HS*`) — one shared secret signs and verifies; no `kid`.
- *  - **asymmetric** (`RS*`/`ES*`) — a private key signs (stamping the active
+ *  - **asymmetric** (`RS*`/`ES*`/`ML-DSA-*`) — a private key signs (stamping the active
  *    `kid`), and a `kid`-addressed set of public keys verifies, so a retired
  *    key can keep verifying its still-live tokens during a rotation overlap.
  *
@@ -36,6 +37,12 @@ class KeyRing
     public function isSymmetric(): bool
     {
         return str_starts_with($this->algorithm(), 'HS');
+    }
+
+    /** @return class-string<JWT> */
+    public function codec(): string
+    {
+        return MlDsa::tryFrom($this->algorithm()) !== null ? MlDsaJwt::class : JWT::class;
     }
 
     /**
@@ -69,7 +76,12 @@ class KeyRing
             throw new InvalidArgumentException("lukk.keys.active ('{$kid}') must be non-empty and present in lukk.keys.public to sign {$this->algorithm()} tokens.");
         }
 
-        return ['key' => $this->privateKey(), 'kid' => $kid];
+        $key = $this->privateKey();
+        if ($ml = MlDsa::tryFrom($this->algorithm())) {
+            $key = $ml->signingKey($key, $this->publicKeys()[$kid]);
+        }
+
+        return ['key' => $key, 'kid' => $kid];
     }
 
     /**
@@ -93,6 +105,7 @@ class KeyRing
         $keys = [];
 
         foreach ($this->publicKeys() as $kid => $pem) {
+            MlDsa::tryFrom($this->algorithm())?->publicBytes($pem);
             $keys[$kid] = new Key($pem, $this->algorithm());
         }
 
@@ -161,6 +174,14 @@ class KeyRing
      */
     private function toJwk(string $pem): ?array
     {
+        if ($ml = MlDsa::tryFrom($this->algorithm())) {
+            try {
+                return ['kty' => 'AKP', 'pub' => $this->base64Url($ml->publicBytes($pem))];
+            } catch (InvalidArgumentException) {
+                return null;
+            }
+        }
+
         $public = @openssl_pkey_get_public($pem);
 
         if ($public === false) {

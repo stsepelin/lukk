@@ -2,9 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Mail\Mailable;
+use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Testing\PendingCommand;
 use Lukk\Actions\RevokeAllSessions;
@@ -18,6 +22,22 @@ use Lukk\Support\TokenContext;
 use Lukk\Tests\TestCase;
 
 uses(TestCase::class)->in('Unit', 'Feature');
+
+function resetBroker(string $name): PasswordBroker
+{
+    $broker = Password::broker($name);
+    assert($broker instanceof PasswordBroker);
+
+    return $broker;
+}
+
+function mailActionUrl(Mailable|MailMessage $message): string
+{
+    assert($message instanceof MailMessage);
+    assert(is_string($message->actionUrl));
+
+    return $message->actionUrl;
+}
 
 function start(): StartSession
 {

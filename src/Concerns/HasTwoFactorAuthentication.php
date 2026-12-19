@@ -7,6 +7,7 @@ namespace Lukk\Concerns;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
+use Lukk\Support\LegacyBcrypt;
 use Lukk\Support\RecoveryCode;
 
 /**
@@ -86,7 +87,7 @@ trait HasTwoFactorAuthentication
             // `verify` on) makes the check THROW; it is no match, as sign-in treats such a password,
             // rather than a 500 on the one path left to a user who lost their authenticator.
             try {
-                $matches = Hash::check($code, $hash);
+                $matches = LegacyBcrypt::check($code, $hash) ?? Hash::check($code, $hash);
             } catch (\Throwable) {
                 $matches = false;
             }

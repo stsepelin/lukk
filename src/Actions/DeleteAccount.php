@@ -28,10 +28,9 @@ use Lukk\Lukk;
  *  1. **Capture the identifier first.** Lockout counters are keyed by the normalized identifier —
  *     an email address — not by `user_id`. Read it after the row is gone and those counters are
  *     unreachable forever, leaving rows that still name someone who asked to be forgotten.
- *  2. **Revoke sessions before deleting anything.** `RevokeAllSessions` writes the denylist first,
- *     which is the authoritative early signal across every node. Every access token dies now, not
- *     when the rows happen to disappear — so a failure later in this method still leaves the
- *     account unreachable rather than half-erased and still usable.
+ *  2. **Revoke tracked sessions on this guard before disposal.** Revocation survives a
+ *     failed disposal. Other guards, independent issuers and downstream stores need
+ *     their own lifecycle checks.
  *  3. **Everything else inside ONE transaction**, including the application's `AccountDeleting`
  *     listener and the delete callback. A partial erasure is the bad outcome here: an account with
  *     no credentials that still exists cannot log in, cannot be recovered, and cannot be erased
@@ -47,8 +46,8 @@ use Lukk\Lukk;
  * connection than lukk's own, "one transaction" is really one per connection. `disposeOf()` gives
  * the user's connection its own, which covers every failure raised inside the erasure; a failure
  * during the commit sequence itself can still diverge. The surviving state is the one this class
- * prefers throughout — unreachable rather than half-erased and still usable — but the leftover rows
- * are real, and `lukk:prune` is what sweeps them.
+ * prefers throughout. Reconcile residual records on each connection. Pruning covers
+ * only the rows managed by the configured repositories and their retention rules.
  */
 class DeleteAccount
 {
@@ -167,9 +166,7 @@ class DeleteAccount
      * **This does not make erasure atomic across connections, and nothing can** — that needs
      * two-phase commit. What it closes is every failure raised INSIDE the erasure: both transactions
      * roll back. What remains is a failure during the commit sequence itself, where the inner
-     * connection has committed and the outer then fails. The surviving state is the one this class
-     * already prefers everywhere else — the account is unreachable rather than half-erased and still
-     * usable — but the leftover rows are real, and `lukk:prune` is what sweeps them.
+     * connection has committed and the outer then fails. Reconcile those stores separately.
      */
     private function disposeOf(Authenticatable $user): void
     {
