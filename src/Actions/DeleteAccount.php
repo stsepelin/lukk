@@ -5,12 +5,9 @@ declare(strict_types=1);
 namespace Lukk\Actions;
 
 use Closure;
-use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Contracts\Auth\Authenticatable;
-use Illuminate\Contracts\Auth\CanResetPassword;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Password;
 use Lukk\Actions\Concerns\ReadsPasswordBroker;
 use Lukk\Auth\LoginRateLimiter;
 use Lukk\Contracts\LockoutRepository;
@@ -111,20 +108,9 @@ class DeleteAccount
                 $identifier === null ? '' : LoginRateLimiter::legacyLockoutSubject($identifier), // idn:<normalized>, written before 0.7
             ], $this->guard);
 
-            // The password broker's own table. Laravel does not garbage-collect it by default
-            // (`deleteExpired` is not scheduled), so a pending reset row keeps a plaintext email
-            // address of someone who asked to be forgotten for as long as the table lives.
-            // Guarded on the TABLE, not on `features.password_reset` — the rule the passkey and
-            // lockout stores apply to themselves, and it was the one sweep that broke it. Switching
-            // the feature off does not delete the rows it already wrote, and this row is the single
-            // artifact holding a PLAINTEXT email address of someone who asked to be forgotten. An
-            // install that never ran the broker's migration has no table, and that is the only case
-            // worth skipping.
-            if ($user instanceof CanResetPassword && $this->resetTableExists()) {
-                /** @var PasswordBroker $broker */
-                $broker = Password::broker($this->passwordBroker);
-                $broker->deleteToken($user);
-            }
+            // Delete before disposal while the reset address is still available. Cache deletion
+            // cannot be rolled back with SQL. If disposal fails, request a fresh link.
+            $this->deletePendingReset($user);
 
             // Two-factor material lives in columns ON the user row, so deleting the row takes it.
             // An app that anonymizes instead of deleting must clear them itself — the callback is
@@ -143,6 +129,12 @@ class DeleteAccount
      */
     private function acrossConnections(Closure $callback): void
     {
+        if ($this->usesCacheBroker()) {
+            DB::connection()->transaction($callback);
+
+            return;
+        }
+
         $broker = $this->brokerConnection();
 
         DB::connection($broker)->transaction(fn () => DB::connection()->transaction($callback));

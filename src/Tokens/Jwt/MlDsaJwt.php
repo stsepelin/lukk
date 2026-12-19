@@ -13,7 +13,7 @@ use Firebase\JWT\JWT;
  *
  * @internal
  */
-final class MlDsaJwt extends JWT
+class MlDsaJwt extends JWT
 {
     public static $supported_algs = [
         'ML-DSA-44' => ['openssl', 0],

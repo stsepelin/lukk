@@ -4,23 +4,42 @@ declare(strict_types=1);
 
 namespace Lukk\Actions\Concerns;
 
+use Illuminate\Auth\Passwords\PasswordBroker;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\CanResetPassword;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Schema;
 
 use function Illuminate\Support\enum_value;
 
 /**
- * Where the configured password broker keeps its pending reset rows — for erasure, which deletes them,
- * and the data-subject export, which must disclose what erasure deletes. One copy, so the two can never
- * reach different tables.
+ * Resolve the same broker for reset invalidation and account export. Only the database
+ * repository exposes a reset timestamp without reading credential material.
  *
  * Using classes hold `private readonly ?string $passwordBroker` (`lukk.password_reset.broker`; null is
  * the default broker).
  */
 trait ReadsPasswordBroker
 {
+    private function usesCacheBroker(): bool
+    {
+        return config("auth.passwords.{$this->brokerName()}.driver") === 'cache';
+    }
+
+    /** Invalidate pending resets even when reset routes have since been disabled. */
+    private function deletePendingReset(Authenticatable $user): void
+    {
+        if (! $user instanceof CanResetPassword || (! $this->usesCacheBroker() && ! $this->resetTableExists())) {
+            return;
+        }
+
+        /** @var PasswordBroker $broker */
+        $broker = Password::broker($this->passwordBroker);
+        $broker->deleteToken($user);
+    }
+
     /**
      * Deliberately NOT memoized.
      *
@@ -80,7 +99,7 @@ trait ReadsPasswordBroker
      */
     private function pendingResetRequestedAt(mixed $user): ?string
     {
-        if (! $user instanceof CanResetPassword || ! $this->resetTableExists()) {
+        if (! $user instanceof CanResetPassword || $this->usesCacheBroker() || ! $this->resetTableExists()) {
             return null;
         }
 

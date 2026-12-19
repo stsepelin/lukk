@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-19
+
+Read the [0.8.0 upgrade guide](https://github.com/stsepelin/lukk/blob/v0.8.0/UPGRADE.md#upgrading-to-080-from-07x) before rollout. Check password normalization, guard key sets, cache behavior and authenticator changes. Deploy all verifiers and lukk-nuxt 0.13.0 before enabling ML-DSA in BFF mode.
+
 ### Changed
 
 - **Argon2id migration.** Guards can opt into bounded legacy bcrypt verification with `LUKK_MIGRATE_BCRYPT=true` while keeping Laravel's strict Argon2id driver. Existing installations retain their configured hasher.
@@ -16,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Account deletion notifications wait for commit.** Laravel discards `AccountDeleted` on rollback, including when a caller wraps deletion in another transaction.
 
 - **TOTP accepts at most one adjacent 30-second step in either direction.** Larger configured windows now resolve to one. The default stays at one and zero still requires the current step. This applies the project's limit based on [RFC 6238 §5.2](https://www.rfc-editor.org/rfc/rfc6238#section-5.2).
-- **Revocation reports failed cache writes.** The default denylist throws when a store refuses a token or family marker. Production also rejects built-in failover, memoized and session-local stores for revocation, and APC and filesystem-disk storage drivers for single-use claims. See the [upgrade guide](UPGRADE.md#security-cache-and-totp-settings).
+- **Revocation reports failed cache writes.** The default denylist throws when a store refuses a token or family marker. Production also rejects built-in failover, memoized and session-local stores for revocation, and APC and filesystem-disk storage drivers for single-use claims. See the [upgrade guide](https://github.com/stsepelin/lukk/blob/v0.8.0/UPGRADE.md#security-cache-and-totp-settings).
 
 - **Sign-in refuses an identifier the database resolves under a spelling that does not fold to the stored one.** The login throttle and the lockout key on the identifier's fold (`LoginRateLimiter::normalize()`), which caps guessing only while every spelling the database equates with an account folds to that account's key — and no fold reaches a collation's own equality. Measured against MySQL's `utf8mb4_unicode_ci`, 184 code points still compare equal to an ASCII character while folding apart from it (`ᴵ` folds to an upper-case `I`, `ℂ` to `C`, U+0365 is a combining `i` the fold strips), 24 more are ignored by the collation and kept by the fold, and a numeric identifier column equates `05550100` with `5550100` on every engine. Each such spelling was a fresh account bucket and a verified guess: with the right password it signed in past a spent bucket (NIST SP 800-63B-4 §3.2.2), and with the lockout on it reached — and could lock — the account's own counter under a spelling of an attacker's choosing. `AttemptLogin` now treats a row found under such a spelling as no account: the same lookup, one key derivation, the same 422, the fold's counter only. The spelling the row stores always signs in, as does any the fold already equates with it (case, accents, width, trailing space). Applies to the stock `EloquentUserProvider` and `DatabaseUserProvider` by exact class; a provider subclass and `Lukk::authenticateUsing()` resolve identifiers their own way and are not judged. **Visible change:** a user who typed a respelling the database happened to accept (a leading zero on a numeric identifier, a look-alike letter on MySQL) now gets "these credentials do not match".
 
@@ -35,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The `lukk-jwt` guard and the step-up binding resolve `Contracts\TokenVerifier` from the container**, pinned to their guard. Both built `FirebaseTokenVerifier` directly, so a rebound verifier — the documented seam for changing how tokens are validated — decided logout and nothing else, and every `auth:{guard}` request skipped it.
 
 ### Fixed
+
+- **Credential diagnostics.** Failed login hash upgrades, password-change reset cleanup and unclaimed-session revocation now emit fixed warnings without passing database bindings or exception objects to log handlers. See the [monitoring changes](https://github.com/stsepelin/lukk/blob/v0.8.0/UPGRADE.md#credential-diagnostics-and-reset-brokers).
+- **Cache-backed password resets.** Password changes and account erasure invalidate pending links through the selected Laravel cache broker even without a reset table. Account exports no longer read unrelated SQL reset metadata for a cache broker.
 
 - **Concurrent login attempts share the full configured allowance.** The default database store reserves the identifier and account counters in one transaction. Competing requests could previously consume those slots in different orders, locking an account early. Custom stores can opt into atomic reservations with `ReservesLockoutBatch`.
 
@@ -63,9 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
-- **The mutation score is a measurement again, and the nightly run is green** (red since 2026-10-12). The plugin hands each mutant's covering tests to a child process as one `--filter` argument. Past ~35,000 bytes PCRE cannot compile it, PHPUnit matches nothing, the child exits non-zero having run no test, and the plugin counts that as a kill: 895 of 4,394 mutants — the service provider, the `Lukk` hub, the route manifest, the hot paths of login — had been reported caught without a test running. Past 131,072 bytes Linux refuses the argument and the run dies, which is what turned the nightly red. `.github/scripts/patch-pest-mutate.php` now has the filter built by `tests/Support/MutationFilter.php` (it must fit and compile), reports a child that ran no tests as untested, gives a mutant ten times the suite plus a minute, and lists timeouts; `.github/scripts/run-mutation.sh` fails a run on any timeout. Upstream: [pestphp/pest#1771](https://github.com/pestphp/pest/issues/1771).
+- Removed `final` from `LegacyBcrypt` and `MlDsaJwt`. A package architecture test now checks the existing class extensibility convention.
 
-- **Measured for real the package was at 97.41%, and is now at 100%** (4,377 mutants, no timeouts). The 114 survivors were in exactly the code the false kills had covered. Among them: eleven middleware entries that could be deleted with the suite green — the throttles on `two-factor-challenge` and `passkeys/login`, `signed` on the verification link, `lukk.confirm` on the step-up group — now pinned route by route in `tests/Isolated/RouteManifestTest.php`; the provider's shipped defaults, its handling of config values that arrive from `env()` as strings, its publish groups, and the boot-time call to the guard-isolation check (`tests/Unit/ProviderDefaultsTest.php`); the `nbf` claim; the refresh secret's length; and the `WWW-Authenticate` challenge, which nothing stopped from being stamped on a response that was not a 401.
+- **The nightly mutation run recovered after failing since 2026-10-12.** The plugin hands each mutant's covering tests to a child process as one `--filter` argument. Past ~35,000 bytes PCRE cannot compile it, PHPUnit matches nothing, the child exits non-zero having run no test, and the plugin counts that as a kill: 895 of 4,394 mutants — the service provider, the `Lukk` hub, the route manifest, the hot paths of login — had been reported caught without a test running. Past 131,072 bytes Linux refuses the argument and the run dies, which is what turned the nightly red. `.github/scripts/patch-pest-mutate.php` now has the filter built by `tests/Support/MutationFilter.php` (it must fit and compile), reports a child that ran no tests as untested, gives a mutant ten times the suite plus a minute, and lists timeouts; `.github/scripts/run-mutation.sh` fails a run on any timeout. Upstream: [pestphp/pest#1771](https://github.com/pestphp/pest/issues/1771).
+
+- **The mutation score rose from 97.41% to 100% in the 4,377-mutant run** (no timeouts). The 114 survivors were in exactly the code the false kills had covered. Among them: eleven middleware entries that could be deleted with the suite green — the throttles on `two-factor-challenge` and `passkeys/login`, `signed` on the verification link, `lukk.confirm` on the step-up group — now pinned route by route in `tests/Isolated/RouteManifestTest.php`; the provider's shipped defaults, its handling of config values that arrive from `env()` as strings, its publish groups, and the boot-time call to the guard-isolation check (`tests/Unit/ProviderDefaultsTest.php`); the `nbf` claim; the refresh secret's length; and the `WWW-Authenticate` challenge, which nothing stopped from being stamped on a response that was not a 401.
 
 - **The nightly run is sharded by path** (service provider, hub, routes, everything else), since a mutant in a boot file runs most of the suite and held up everything queued behind it. Pest ≤ 5.3.5 crashes under paratest 7.28.0, which the workflow holds back until a Pest release carries pestphp/pest#2025. `composer test:mutation` applies the patch itself. And a `LogoutTest` case that stamped `exp` from `time()` under a frozen clock flaked when the wall clock was a second ahead.
 
@@ -600,7 +609,8 @@ Commands:
 - `lukk:keygen` Artisan command to generate an RS256/ES256 signing keypair (prints the PEMs and the env to set).
 - `lukk:prune` command for expired/revoked tokens, scheduled daily by default (opt out via `Lukk::disableScheduling()`).
 
-[Unreleased]: https://github.com/stsepelin/lukk/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/stsepelin/lukk/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/stsepelin/lukk/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stsepelin/lukk/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/stsepelin/lukk/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/stsepelin/lukk/compare/v0.4.0...v0.5.0

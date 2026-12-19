@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Timebox;
 use Lukk\Actions\AttemptLogin;
@@ -25,6 +26,8 @@ use Lukk\Http\Requests\LoginRequest;
 use Lukk\Lukk;
 use Lukk\Support\LegacyBcrypt;
 use Lukk\Tests\Fixtures\User;
+use Monolog\Handler\TestHandler;
+use Monolog\Logger;
 
 afterEach(function () {
     Lukk::$authenticateUsing = null;
@@ -1132,14 +1135,44 @@ it('treats a stored hash the hasher cannot judge as weak, and still answers 422'
 
 it('signs in when the hash upgrade fails, and reports the failure', function () {
     Exceptions::fake();
+    Log::shouldReceive('warning')->with('lukk: login password upgrade failed.')
+        ->once()->andThrow(new RuntimeException('logger unavailable'));
     User::factory()->create(['email' => 'upgradefail@y.com', 'password' => password_hash('password', PASSWORD_BCRYPT, ['cost' => 4])]);
     raiseBcryptCostTo(5);
     throwingHasher(['make']);
 
     $this->postJson('/auth/login', ['email' => 'upgradefail@y.com', 'password' => 'password'])->assertOk();
 
-    Exceptions::assertReported(RuntimeException::class);
+    Exceptions::assertNothingReported();
 });
+
+it('keeps password bindings out of logs and retries a failed upgrade on the next login', function (bool $mask) {
+    // Exercise a real QueryException. Masking the message alone leaves both hashes in its bindings.
+    $db = DB::connection();
+    (new ReflectionProperty($db, 'config'))->setValue($db, ['mask_bindings_in_exception_messages' => $mask] + $db->getConfig());
+    $password = 'synthetic-login-secret';
+    $stored = bcrypt($password);
+    $user = User::factory()->create(['password' => $stored]);
+    raiseBcryptCostTo(5);
+    $credentials = ['email' => $user->email, 'password' => $password];
+    DB::statement("CREATE TRIGGER reject_upgrade BEFORE UPDATE OF password ON users BEGIN SELECT RAISE(FAIL, 'upgrade failed'); END");
+    $handler = new TestHandler;
+    Log::swap(new Logger('login', [$handler]));
+    $this->postJson('/auth/login', $credentials)->assertOk();
+
+    expect($user->refresh()->password)->toBe($stored);
+    $records = $handler->getRecords();
+    expect($records)->toHaveCount(1)
+        ->and($records[0]->message)->toBe('lukk: login password upgrade failed.')
+        ->and($records[0]->context)->toBe([])
+        ->and($records[0]->extra)->toBe([])
+        ->and(serialize($records))->not->toContain($password, $stored, '$2y$05$', $user->email);
+
+    DB::statement('DROP TRIGGER reject_upgrade');
+    $this->postJson('/auth/login', $credentials)->assertOk();
+    expect(password_get_info($user->refresh()->password)['options']['cost'])->toBe(5)
+        ->and($handler->getRecords())->toHaveCount(1);
+})->with([false, true]);
 
 it('refuses a password bcrypt would verify only in part', function () {
     // bcrypt reads 72 bytes, so a row whose password was set longer elsewhere (an import, a hasher with

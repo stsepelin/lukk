@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -627,12 +628,13 @@ it('drops it from the broker lukk is configured with', function () {
 
 it('changes the password where the reset table was never published', function () {
     Schema::drop('password_reset_tokens');
+    Password::shouldReceive('broker')->never();
     [$user, $pair] = signedIn();
     Exceptions::fake();
 
     changeTo($pair->accessToken)->assertOk();
 
-    // Not attempted and swallowed: with no table there is nothing to ask the broker for.
+    // No reset table means no deletion attempt, even if a failure would be swallowed.
     Exceptions::assertNothingReported();
 
     expect(Hash::check('new-password-1', notNull($user->fresh())->getAuthPassword()))->toBeTrue();
@@ -642,11 +644,13 @@ it('reports, and does not fail the change on, a broker that cannot delete', func
     // The password is already written: a 500 here would tell the user it failed when it had not.
     [$user, $pair] = signedIn();
     Exceptions::fake();
-    Password::shouldReceive('broker')->andThrow(new RuntimeException('broker down'));
+    Log::shouldReceive('warning')->with('lukk: password changed but pending reset cleanup failed.')
+        ->once()->andThrow(new RuntimeException('logger unavailable'));
+    Password::shouldReceive('broker')->andThrow(new RuntimeException('broker down for '.$user->email));
 
     changeTo($pair->accessToken)->assertOk();
 
-    Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'broker down');
+    Exceptions::assertNothingReported();
     expect(Hash::check('new-password-1', notNull($user->fresh())->getAuthPassword()))->toBeTrue();
 });
 
@@ -664,6 +668,7 @@ class AccountWithoutResets extends Model implements Authenticatable
 
 it('asks the broker nothing for a model that cannot reset its password', function () {
     // `deleteToken()` takes a `CanResetPassword`; a model that is not one has no reset rows to drop.
+    Password::shouldReceive('broker')->never();
     $user = AccountWithoutResets::query()->whereKey(User::factory()->create()->id)->firstOrFail();
     Exceptions::fake();
 

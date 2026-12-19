@@ -6,6 +6,7 @@ namespace Lukk\Actions;
 
 use Illuminate\Support\Facades\Log;
 use Lukk\Events\SessionUnclaimed;
+use Lukk\Support\CredentialWarning;
 use Lukk\Support\UnclaimedSessions;
 use Throwable;
 
@@ -121,12 +122,13 @@ class ClaimSession
 
         try {
             ($this->revokeSession)($familyId);
-        } catch (Throwable $e) {
+        } catch (Throwable) {
             // A verify-only service can share the cache and the setting yet have no refresh_tokens
             // table. `RevokeSession` writes the denylist FIRST, which is the part that stops the
             // family here; the rows are revoked by the issuer on the family's next refresh. Rejecting
             // is still right, and a 500 is not.
-            report($e);
+            // The failed update binds the session family. Do not send its query to the logs.
+            CredentialWarning::SessionRevocation->log();
         }
 
         // Two late requests racing can both reach here; revocation is idempotent, and a duplicate
